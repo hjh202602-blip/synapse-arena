@@ -142,6 +142,17 @@
       });
       return g + `<path d="M270 74 C 290 74, 290 32, 270 32" stroke="#f59f80" stroke-width="2" fill="none" stroke-dasharray="3 4"/></svg>`;
     }
+    if (cfg.type === 'data') {
+      let g = `<svg class="stage-mini" viewBox="0 0 300 100" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="100" y="4" width="92" height="92" fill="none" stroke="#3a404b"/>`;
+      for (const r of (cfg.pts0 || cfg.pool || cfg.test).slice(0, 40)) g += `<circle cx="${100 + r[0] * 92}" cy="${4 + (1 - r[1]) * 92}" r="3.4" fill="${r[2] ? '#5aa9ff' : '#ffa94d'}"/>`;
+      if (cfg.mode === 'place') g += `<path d="M118 70 l8 -8 M118 62 l8 8" stroke="#f4f1ea" stroke-width="2.5"/>`;
+      return g + '</svg>';
+    }
+    if (cfg.type === 'clone') {
+      let g = `<svg class="stage-mini" viewBox="0 0 300 100" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="105" y="4" width="90" height="92" rx="6" fill="#262b35"/>`;
+      cfg.testCourse.rows.slice(3, 9).forEach((row, k) => row.forEach((l) => { g += `<rect x="${108 + l * 30}" y="${70 - k * 13}" width="24" height="9" rx="3" fill="#ff5d73"/>`; }));
+      return g + `<circle cx="150" cy="88" r="6" fill="#7ee081"/></svg>`;
+    }
     if (cfg.type === 'cluster') {
       let g = `<svg class="stage-mini" viewBox="0 0 300 100" preserveAspectRatio="xMidYMid meet" aria-hidden="true"><rect x="100" y="4" width="92" height="92" fill="none" stroke="#3a404b"/>`;
       for (const p of cfg.pts) g += `<circle cx="${100 + p[0] * 92}" cy="${4 + (1 - p[1]) * 92}" r="3.2" fill="#aab3c5"/>`;
@@ -473,8 +484,8 @@
   // 플레이 (실험 · 연구실)
   // ===================================================================
   const play = { mode: 'stage', cfg: null, world: null, state: 'ready', speed: 1, acc: 0, hints: 0, noticeShown: false, finishTimer: null, row: 3, train: null };
-  const TABLE_TYPES = ['logic', 'train', 'vision', 'seq', 'cluster', 'descent', 'grid'];
-  const SIDE_TYPES = ['vision', 'cluster', 'descent', 'grid']; // 뇌 편집기 대신 왼쪽 설정판을 쓰는 실험
+  const TABLE_TYPES = ['logic', 'train', 'vision', 'seq', 'cluster', 'descent', 'grid', 'data', 'clone'];
+  const SIDE_TYPES = ['vision', 'cluster', 'descent', 'grid', 'data', 'clone']; // 뇌 편집기 대신 왼쪽 설정판을 쓰는 실험
   const isType = (t) => play.mode === 'stage' && !!play.cfg && play.cfg.type === t;
   const isTable = () => play.mode === 'stage' && !!play.cfg && TABLE_TYPES.includes(play.cfg.type);
   const isVision = () => isType('vision');
@@ -501,7 +512,7 @@
     },
     onSelect: renderInspector,
     getLive: () => {
-      if (isVision() || isCluster() || isDescent() || isGrid()) return null;
+      if (isVision() || isCluster() || isDescent() || isGrid() || isType('data') || isType('clone')) return null;
       if (isSeq()) return seqLive();
       if (isTable()) return sim.evalRow(editor.getBrain(), play.cfg.plot ? curRow() : play.cfg.rows[play.row], play.cfg).act;
       return play.state !== 'ready' && play.world ? play.world.creatures[0].brain.act : null;
@@ -539,11 +550,17 @@
     } else if (st.type === 'grid') {
       play.grid = newGrid(st, play.grid);
       editor.setBrain(emptyBrain());
+    } else if (st.type === 'data') {
+      play.data = newData(st);
+      editor.setBrain(emptyBrain());
+    } else if (st.type === 'clone') {
+      play.clone = newClone(st);
+      editor.setBrain(emptyBrain());
     } else editor.setBrain(S.brains[st.id] || (st.startBrain ? JSON.parse(JSON.stringify(st.startBrain)) : emptyBrain()));
     setSideMode(SIDE_TYPES.includes(st.type) ? st.type : null);
     $('#backLabel').textContent = trackOf(st).title;
     $('#btnAddHidden').classList.add('hidden');
-    for (const id of ['#btnUndo', '#btnRedo', '#btnClear']) $(id).classList.toggle('hidden', train || ['cluster', 'descent', 'grid'].includes(st.type) || (st.type === 'vision' && id !== '#btnClear'));
+    for (const id of ['#btnUndo', '#btnRedo', '#btnClear']) $(id).classList.toggle('hidden', train || ['cluster', 'descent', 'grid', 'data', 'clone'].includes(st.type) || (st.type === 'vision' && id !== '#btnClear'));
     setTableMode(isTable());
     if (st.type === 'reward') setRewardMode();
     resetWorld();
@@ -562,11 +579,13 @@
     $('#inspector').classList.toggle('hidden', on);
     $('#brainCount').classList.toggle('hidden', on);
     $('#visionLeft').classList.toggle('hidden', !on);
-    $('#brainTitle').textContent = { vision: '필터', cluster: '중심', descent: '최적화', grid: '학습 설정' }[kind] || '뇌';
+    $('#brainTitle').textContent = { vision: '필터', cluster: '중심', descent: '최적화', grid: '학습 설정', data: '데이터', clone: '기록과 봇' }[kind] || '뇌';
     if (kind === 'vision') renderVisionLeft();
     else if (kind === 'cluster') renderKmLeft();
     else if (kind === 'descent') renderDescLeft();
     else if (kind === 'grid') renderGridLeft();
+    else if (kind === 'data') renderDataLeft();
+    else if (kind === 'clone') renderCloneLeft();
     else $('#visionLeft').innerHTML = '';
   }
   // 처음 열 때 자동으로 띄울 안내(각 장 첫 실험에서만 의미가 있다)
@@ -740,7 +759,7 @@
     if (isTable()) {
       const t = play.cfg.type;
       if (t === 'logic') checkLogic(); else if (t === 'vision') checkVision(); else if (t === 'seq') checkSeq(); else if (t === 'cluster') checkCluster();
-      else if (t === 'descent') checkDesc(); else if (t === 'grid') checkGrid(); else toggleAuto();
+      else if (t === 'descent') checkDesc(); else if (t === 'grid') checkGrid(); else if (t === 'data') checkData(); else if (t === 'clone') cloneStart(); else toggleAuto();
       return;
     }
     if (isRlView()) { toggleLearn(); return; }
@@ -1192,6 +1211,340 @@
         <div><div class="k">히든 뉴런 사용</div><div class="v">${sim.usedHidden(brain)}</div></div>`, w.reason);
   }
 
+  // ===================================================================
+  // 11장 데이터를 만드는 사람 ① 점 데이터 — 학습기는 그대로, 데이터만 바꾼다
+  // ===================================================================
+  const DATA_COLORS = ['#ffa94d', '#5aa9ff'];
+  function newData(st) {
+    const d = { id: st.id, pts: [], brush: 1, n: 0, tried: new Set(), curve: {} };
+    if (st.mode === 'flip') d.pts = st.pts0.map((p) => p.slice());
+    if (st.mode === 'size') { d.n = st.sizes[0]; d.tried.add(d.n); }
+    return d;
+  }
+  // 지금 학습에 쓰는 점
+  function dataTrain() {
+    const st = play.cfg, d = play.data;
+    return st.mode === 'size' ? st.pool.slice(0, d.n) : d.pts;
+  }
+  function dataState() {
+    const st = play.cfg, d = play.data, pts = dataTrain();
+    const w = sim.dataFit(pts);
+    const acc = pts.length ? sim.dataAcc(w, st.test) : 0;
+    if (st.mode === 'size') d.curve[d.n] = acc;
+    const flipped = st.mode === 'flip' ? d.pts.map((p, i) => i).filter((i) => d.pts[i][2] !== st.pts0[i][2]) : [];
+    return {
+      w, acc, trainAcc: pts.length ? sim.dataAcc(w, pts) : 0, n: pts.length,
+      badFlips: flipped.filter((i) => !st.wrong.includes(i)).length,
+      allFixed: st.mode === 'flip' && st.wrong.every((i) => flipped.includes(i)),
+      flips: flipped.length,
+    };
+  }
+  function dataReset() {
+    play.data = Object.assign(newData(play.cfg), { tried: play.data.tried, curve: play.data.curve });
+    if (play.cfg.mode === 'size') { play.data.n = play.cfg.sizes[0]; play.data.tried.add(play.data.n); }
+    renderDataLeft(); renderDataRight();
+  }
+  function dataStatsHtml() {
+    const st = play.cfg, s = dataState();
+    return `<div class="stat-grid">
+      <div><div class="k">학습 데이터</div><div class="v">${s.n}개</div></div>
+      <div><div class="k">학습 데이터 정확도</div><div class="v">${s.n ? Math.round(s.trainAcc * 100) + '%' : '-'}</div></div>
+      <div><div class="k">시험 데이터 ${jg('정확도', 'accuracy')}</div><div class="v ${s.acc >= st.need - 1e-9 ? 'ok-text' : ''}">${s.n ? Math.round(s.acc * 100) + '%' : '-'}</div></div></div>
+      <p class="muted km-note">목표는 시험 데이터 ${Math.round(st.need * 100)}% 이상. 시험 데이터 ${st.test.length}개는 학습에 쓰지 않고 실력만 재요.</p>`;
+  }
+  function renderDataLeft() {
+    const st = play.cfg, d = play.data, box = $('#visionLeft');
+    const s = dataState();
+    let tool = '';
+    if (st.mode === 'place') {
+      tool = `<div class="filter-card out-card"><h4>점 찍기 <span class="muted">평면을 누르면 점이 찍히고, 찍힌 점을 누르면 지워져요</span></h4>
+        <div class="set-row"><span>찍을 색 ${jg('이름표', 'label')}</span><div class="seg" id="brushSeg">${['주황 (0)', '파랑 (1)'].map((t, i) => `<button data-i="${i}" class="${i === d.brush ? 'on' : ''}">${t}</button>`).join('')}</div></div>
+        <div class="lp-actions"><span class="muted">점 ${d.pts.length} / ${st.maxPts}</span><button class="btn reset-btn ${d.pts.length ? 'pulse' : ''}" id="btnDataReset">↺ 모두 지우기 <kbd>R</kbd></button></div></div>`;
+    } else if (st.mode === 'flip') {
+      tool = `<div class="filter-card out-card"><h4>이름표 고치기 <span class="muted">점을 누르면 색(이름표)이 바뀌어요. 바꾼 점에는 흰 고리가 생겨요</span></h4>
+        <div class="lp-actions"><span class="muted">바꾼 이름표 ${s.flips}개</span><button class="btn reset-btn" id="btnDataReset">↺ 처음 데이터로 <kbd>R</kbd></button></div></div>`;
+    } else {
+      tool = `<div class="filter-card out-card"><h4>학습에 쓸 데이터 수 <span class="muted">모아 둔 점 ${st.pool.length}개 중 앞에서부터 이만큼 써요</span></h4>
+        <div class="seg" id="sizeSeg">${st.sizes.map((n) => `<button data-n="${n}" class="${n === d.n ? 'on' : ''}">${n}</button>`).join('')}</div>
+        <p class="muted km-note">써 본 데이터 수 ${d.tried.size}가지</p></div>`;
+    }
+    box.innerHTML = `<div class="vl-head"><h3>데이터 바꾸기</h3><span class="muted">학습 방법은 정해져 있어요: x · y · 상시를 받는 뉴런 하나가 경사 하강으로 400번 배워요. 데이터를 바꿀 때마다 처음부터 다시 배워요.</span></div>
+      <div class="filter-cards">${tool}
+        <div class="filter-card out-card" id="dataStats">${dataStatsHtml()}</div>
+        <div class="filter-card out-card"><h4>뉴런이 배운 가중치</h4><p class="muted km-note">x ${s.w[0].toFixed(2)} · y ${s.w[1].toFixed(2)} · 상시 ${s.w[2].toFixed(2)}. 배경 색이 이 뉴런이 그은 경계예요.</p></div>
+      </div>`;
+    $$('#brushSeg button').forEach((b) => (b.onclick = () => { d.brush = +b.dataset.i; renderDataLeft(); }));
+    $$('#sizeSeg button').forEach((b) => (b.onclick = () => { d.n = +b.dataset.n; d.tried.add(d.n); audio.sfx.click(); renderDataLeft(); renderDataRight(); }));
+    const rb = $('#btnDataReset');
+    if (rb) rb.onclick = dataReset;
+  }
+  function renderDataRight() {
+    const st = play.cfg, d = play.data, box = $('#logicPanel');
+    const curve = st.mode === 'size' ? (() => {
+      const vals = st.sizes.map((n) => d.curve[n]);
+      return `<div class="elbow"><h4>학습 곡선 ${jg('학습 곡선', 'learning curve')} <span class="muted">데이터 수마다 시험 데이터 정확도</span></h4>
+        <div class="elbow-bars">${vals.map((v, i) => `<div class="eb ${st.sizes[i] === d.n ? 'cur' : ''}"><em>${v == null ? '?' : Math.round(v * 100) + '%'}</em><span class="bar ${v == null ? 'empty' : ''}" style="height:${v == null ? 100 : Math.max(3, v * 100)}%"></span><b>${st.sizes[i]}개</b></div>`).join('')}</div></div>`;
+    })() : '';
+    const note = { place: '점선은 실제 세상의 규칙이에요(뉴런은 몰라요). 점선 위쪽이 파랑, 아래쪽이 주황이에요.', flip: '점선(x = 0.5)의 오른쪽이 파랑, 왼쪽이 주황인 것이 규칙이에요. 규칙과 반대 색인 점을 찾아보세요.', size: '진한 점이 지금 학습에 쓰는 점, 흐린 점은 아직 안 쓰는 점이에요. 경계 근처 점은 이름표가 가끔 틀려 있어요.' }[st.mode];
+    box.innerHTML = `
+      <div class="lp-head"><h3>학습 데이터</h3><span class="muted">${note} 배경 색은 뉴런의 답이에요.</span></div>
+      <div class="plot-wrap"><canvas id="dataCanvas" aria-label="학습 데이터"></canvas></div>
+      ${curve}
+      <div class="lp-actions"><button class="btn primary" id="btnCheck">✓ 채점하기 <kbd>Space</kbd></button><span class="muted">시험 데이터 정확도가 목표를 넘으면 채점하세요.</span></div>`;
+    $('#btnCheck').onclick = checkData;
+    drawData();
+    const cv = $('#dataCanvas');
+    cv.onpointerdown = (e) => {
+      if (e.button !== 0 || st.mode === 'size') return;
+      const b = cv.getBoundingClientRect(), g = kmGeom(cv);
+      const x = (e.clientX - b.left - g.pad) / g.S2, y = 1 - (e.clientY - b.top - 8) / g.S2;
+      if (x < -0.02 || x > 1.02 || y < -0.02 || y > 1.02) return;
+      let best = -1, bd = 12 / g.S2;
+      d.pts.forEach((p, i) => { const dd = Math.hypot(p[0] - x, p[1] - y); if (dd < bd) { bd = dd; best = i; } });
+      if (st.mode === 'place') {
+        if (best >= 0) d.pts.splice(best, 1);
+        else if (d.pts.length >= st.maxPts) { toast(`점은 ${st.maxPts}개까지 찍을 수 있어요`); return; }
+        else d.pts.push([+Math.max(0, Math.min(1, x)).toFixed(3), +Math.max(0, Math.min(1, y)).toFixed(3), d.brush]);
+      } else {
+        if (best < 0) return;
+        d.pts[best][2] = 1 - d.pts[best][2];
+      }
+      audio.sfx.click();
+      renderDataLeft(); drawData();
+      $('#dataStats').innerHTML = dataStatsHtml();
+    };
+  }
+  function drawData() {
+    const cv = $('#dataCanvas');
+    if (!cv) return;
+    const st = play.cfg, d = play.data;
+    const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
+    const { size, pad, S2 } = kmGeom(cv);
+    cv.width = Math.round(size * dpr); cv.height = Math.round(size * dpr);
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const PX = (x) => pad + x * S2, PY = (y) => 8 + (1 - y) * S2;
+    g.fillStyle = '#1d2128'; g.fillRect(0, 0, size, size);
+    const pts = dataTrain(), w = sim.dataFit(pts);
+    // 뉴런의 답(배경): 데이터가 없으면 칠하지 않는다
+    if (pts.length) {
+      const N = 40;
+      for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+        const p = sim.dataProb(w, (i + 0.5) / N, (j + 0.5) / N);
+        g.fillStyle = p >= 0.5 ? `rgba(90,169,255,${0.1 + (p - 0.5) * 0.5})` : `rgba(255,169,77,${0.1 + (0.5 - p) * 0.5})`;
+        g.fillRect(PX(i / N), PY((j + 1) / N), S2 / N + 0.5, S2 / N + 0.5);
+      }
+    }
+    g.strokeStyle = 'rgba(200,200,210,0.35)'; g.lineWidth = 1; g.strokeRect(pad, 8, S2, S2);
+    g.fillStyle = '#9aa3b5'; g.font = '11px ' + getComputedStyle(document.body).fontFamily;
+    g.textAlign = 'center'; g.fillText('0', pad, size - 8); g.fillText('x →', pad + S2 / 2, size - 8); g.fillText('1', pad + S2, size - 8);
+    g.textAlign = 'right'; g.fillText('1', pad - 6, 16); g.fillText('y', pad - 6, 8 + S2 / 2); g.fillText('0', pad - 6, 8 + S2);
+    // 실제 규칙(점선)
+    const [a, b] = st.line;
+    g.save(); g.beginPath(); g.rect(pad, 8, S2, S2); g.clip();
+    g.strokeStyle = 'rgba(244,241,234,0.8)'; g.lineWidth = 2; g.setLineDash([6, 6]); g.beginPath();
+    if (b == null) { g.moveTo(PX(a), PY(0)); g.lineTo(PX(a), PY(1)); } else { g.moveTo(PX(0), PY(a)); g.lineTo(PX(1), PY(a + b)); }
+    g.stroke(); g.setLineDash([]); g.restore();
+    const dot = (p, alpha, ring) => {
+      g.globalAlpha = alpha;
+      g.fillStyle = DATA_COLORS[p[2]]; g.strokeStyle = '#14161a'; g.lineWidth = 1.5;
+      g.beginPath(); g.arc(PX(p[0]), PY(p[1]), 6, 0, 6.283); g.fill(); g.stroke();
+      if (ring) { g.strokeStyle = '#f4f1ea'; g.lineWidth = 2; g.beginPath(); g.arc(PX(p[0]), PY(p[1]), 9.5, 0, 6.283); g.stroke(); }
+      g.globalAlpha = 1;
+    };
+    if (st.mode === 'size') st.pool.forEach((p, i) => dot(p, i < d.n ? 1 : 0.18, false));
+    else d.pts.forEach((p, i) => dot(p, 1, st.mode === 'flip' && p[2] !== st.pts0[i][2]));
+  }
+  function checkData() {
+    const st = play.cfg, d = play.data, s = dataState();
+    const ok = s.n > 0 && s.acc >= st.need - 1e-9;
+    if (ok) audio.sfx.success(); else audio.sfx.fail();
+    stageResult({ status: ok ? 'success' : 'fail', dataPoints: s.n, badFlips: s.badFlips, allFixed: s.allFixed, sizesTried: d.tried.size, dataSize: s.n }, emptyBrain(), () => `
+      <div><div class="k">학습 데이터</div><div class="v">${s.n}개</div></div>
+      <div><div class="k">시험 데이터 정확도</div><div class="v">${Math.round(s.acc * 100)}%</div></div>
+      ${st.mode === 'flip' ? `<div><div class="k">바꾼 이름표</div><div class="v">${s.flips}개</div></div>` : ''}`,
+    !s.n ? '학습 데이터가 없어요. 점을 찍어 보세요.' : `시험 데이터 정확도가 ${Math.round(s.acc * 100)}%예요. ${Math.round(st.need * 100)}% 이상이어야 해요.`);
+  }
+
+  // ===================================================================
+  // 11장 데이터를 만드는 사람 ② 따라 하기 — 피하기 게임 기록으로 봇 가르치기(모방 학습)
+  // ===================================================================
+  const KIND_NAME = { mixed: '새 길', noLeft: '연습했던 길' };
+  const HUMAN_TICK = 0.42, BOT_TICK = 0.11, COURSE_LEN = 40;
+  function newClone(st) {
+    return { id: st.id, runs: st.given.map((r) => Object.assign({}, r)), feats: st.feats.slice(), kind: st.kinds[0], made: 0, game: null, watch: null };
+  }
+  function cloneResult() {
+    const c = play.clone;
+    if (!c.cache) c.cache = content.cloneEval(play.cfg, c.runs, c.feats);
+    return c.cache;
+  }
+  const cloneChanged = () => { play.clone.cache = null; };
+  function cloneReset() {
+    const st = play.cfg, c = play.clone;
+    play.clone = Object.assign(newClone(st), { made: c.made, kind: c.kind });
+    renderCloneLeft(); renderCloneRight();
+  }
+  function cloneStart() {
+    const st = play.cfg, c = play.clone;
+    if (c.game || c.watch) return;
+    audio.unlock(); audio.sfx.run();
+    const course = sim.cloneCourse(st.id + '-' + c.kind + '-' + c.made, COURSE_LEN, c.kind);
+    c.game = { course, p: 0, lane: 1, hits: 0, samples: [], pending: 0, acc: 0, flash: 0, prev: 1 };
+    renderCloneLeft(); renderCloneRight();
+  }
+  function cloneWatch() {
+    const st = play.cfg, c = play.clone;
+    if (c.game) return;
+    if (!c.runs.length) { toast('기록이 없어서 봇이 배운 게 없어요. 먼저 한 판 해 보세요'); return; }
+    c.watch = { course: st.testCourse, p: 0, lane: 1, hits: 0, acc: 0, flash: 0, prev: 1, bot: cloneResult().bot };
+    renderCloneRight();
+  }
+  function tickClone(dt) {
+    const c = play.clone;
+    const g = c.game || c.watch;
+    if (!g || modalOpen()) return;
+    const T = c.game ? HUMAN_TICK : BOT_TICK;
+    g.acc += dt; g.flash = Math.max(0, g.flash - dt);
+    if (g.acc >= T) {
+      g.acc -= T;
+      const s = sim.cloneSense(g.course, g.p, g.lane);
+      const a = c.game ? g.pending : sim.cloneAct(g.bot, s);
+      if (c.game) { g.samples.push({ s, a }); g.pending = 0; }
+      const r = sim.cloneMove(g.course, g.p, g.lane, a);
+      g.prev = g.lane; g.p = r.p; g.lane = r.lane;
+      if (r.hit) { g.hits++; g.flash = 0.35; audio.sfx.hit(); }
+      if (g.p >= g.course.rows.length - 1) {
+        if (c.game) {
+          c.made++;
+          c.runs.push({ id: 'me-' + c.made, who: 'me', name: `내 기록 ${c.made}`, kind: c.game.course.kind, samples: g.samples, hits: g.hits });
+          c.game = null; cloneChanged();
+          toast(`한 판 끝! 부딪힘 ${g.hits}번. 이 기록으로 봇이 다시 배웠어요`);
+        } else {
+          c.watch = null;
+          toast(`봇이 시험 길을 다 달렸어요. 부딪힘 ${g.hits}번`);
+        }
+        renderCloneLeft(); renderCloneRight();
+        return;
+      }
+      const hud = $('#cloneHud');
+      if (hud) hud.textContent = cloneHud();
+    }
+    drawClone();
+  }
+  function cloneHud() {
+    const c = play.clone, g = c.game || c.watch;
+    if (!g) return '';
+    return `${c.game ? '내가 하는 중' : '봇이 시험 길을 달리는 중'} · ${g.p} / ${g.course.rows.length - 1}줄 · 부딪힘 ${g.hits}번`;
+  }
+  function renderCloneLeft() {
+    const st = play.cfg, c = play.clone, box = $('#visionLeft');
+    const res = cloneResult(), scenes = c.runs.reduce((t, r) => t + r.samples.length, 0);
+    const runRow = (r) => `<div class="run-row ${r.who}"><span class="rn">${esc(r.name)}</span><span class="muted">${KIND_NAME[r.kind] || ''} · 장면 ${r.samples.length}개 · 부딪힘 <b class="${r.hits ? 'bad-text' : ''}">${r.hits}</b>번</span><button class="btn sm ghost" data-del="${esc(r.id)}" title="이 기록 지우기">✕ 지우기</button></div>`;
+    box.innerHTML = `<div class="vl-head"><h3>기록과 봇</h3><span class="muted">봇은 아래 기록(본 것 → 한 행동)만 보고 배워요. 기록이나 특징을 바꿀 때마다 처음부터 다시 배워요.</span></div>
+      <div class="filter-cards">
+        <div class="filter-card out-card"><h4>기록 ${c.runs.length}판 ${jg('학습 데이터', 'training data')} <span class="muted">장면 ${scenes}개</span></h4>
+          <div class="run-list">${c.runs.map(runRow).join('') || '<p class="muted km-note">아직 기록이 없어요. 오른쪽에서 한 판 해 보세요.</p>'}</div>
+          ${st.given.length ? '<div class="lp-actions"><button class="btn reset-btn" id="btnCloneReset">↺ 처음 기록으로 <kbd>R</kbd></button></div>' : ''}</div>
+        <div class="filter-card out-card"><h4>봇이 보는 것 ${jg('특징', 'features')} <span class="muted">${st.pickFeats ? '눌러서 켜고 꺼요' : '이 문제에서는 정해져 있어요'}</span></h4>
+          <div class="feat-list">${sim.CLONE_FEATS.map((f) => `<label class="feat ${c.feats.includes(f.id) ? 'on' : ''}"><input type="checkbox" data-f="${f.id}" ${c.feats.includes(f.id) ? 'checked' : ''} ${st.pickFeats ? '' : 'disabled'}> ${esc(f.name)}</label>`).join('')}</div>
+          <p class="muted km-note">봇의 뇌는 고른 특징과 상시를 받는 뉴런 3개(← · 그대로 · →)예요. 가장 큰 뉴런의 행동을 해요(소프트맥스).</p></div>
+        <div class="filter-card out-card"><div class="stat-grid">
+          <div><div class="k">시험 길 부딪힘</div><div class="v ${res.hits <= st.maxCrash ? 'ok-text' : 'bad-text'}">${c.runs.length ? res.hits + '번' : '-'}</div></div>
+          <div><div class="k">목표</div><div class="v">${st.maxCrash}번 이하</div></div></div>
+          <p class="muted km-note">시험 길은 기록에 없는 처음 보는 길(80줄, 장애물 ${st.testCourse.rows.filter((r) => r.length).length}개)이에요.</p></div>
+      </div>`;
+    $$('#visionLeft [data-del]').forEach((b) => (b.onclick = () => {
+      if (c.game || c.watch) return;
+      c.runs = c.runs.filter((r) => r.id !== b.dataset.del); cloneChanged(); audio.sfx.click();
+      renderCloneLeft(); renderCloneRight();
+    }));
+    $$('#visionLeft [data-f]').forEach((el) => (el.onchange = () => {
+      const f = el.dataset.f;
+      c.feats = el.checked ? sim.CLONE_FEATS.map((x) => x.id).filter((id) => id === f || c.feats.includes(id)) : c.feats.filter((x) => x !== f);
+      cloneChanged(); c.watch = null; renderCloneLeft(); renderCloneRight();
+    }));
+    const rb = $('#btnCloneReset');
+    if (rb) rb.onclick = cloneReset;
+  }
+  function renderCloneRight() {
+    const st = play.cfg, c = play.clone, box = $('#logicPanel');
+    const busy = !!(c.game || c.watch);
+    box.innerHTML = `
+      <div class="lp-head"><h3>피하기 게임</h3><span class="muted">장애물이 한 줄씩 내려와요. ← → 로 옆 줄로 옮겨 피해요. 한 판(${COURSE_LEN}줄)이 끝나면 그 기록이 봇의 데이터가 돼요.</span></div>
+      ${st.kinds.length > 1 ? `<div class="set-row"><span><b>연습할 길</b></span><div class="seg" id="kindSeg">${st.kinds.map((k) => `<button data-k="${k}" class="${k === c.kind ? 'on' : ''}">${KIND_NAME[k]}</button>`).join('')}</div></div>` : ''}
+      <div class="plot-wrap clone-wrap"><canvas id="cloneCanvas" aria-label="피하기 게임"></canvas></div>
+      <div class="clone-pad"><button class="btn" id="btnLeft" ${c.game ? '' : 'disabled'}>← 왼쪽</button><span class="muted" id="cloneHud">${cloneHud() || (busy ? '' : '준비')}</span><button class="btn" id="btnRight" ${c.game ? '' : 'disabled'}>오른쪽 →</button></div>
+      <div class="lp-actions">
+        <button class="btn primary" id="btnPlayRun" ${busy ? 'disabled' : ''}>▶ 한 판 하기 <kbd>Space</kbd></button>
+        <button class="btn" id="btnWatch" ${busy ? 'disabled' : ''}>🤖 봇 시험 보기</button>
+        <button class="btn" id="btnCheck" ${busy ? 'disabled' : ''}>✓ 채점하기</button>
+      </div>`;
+    $$('#kindSeg button').forEach((b) => (b.onclick = () => { if (busy) return; c.kind = b.dataset.k; renderCloneRight(); }));
+    $('#btnPlayRun').onclick = cloneStart;
+    $('#btnWatch').onclick = cloneWatch;
+    $('#btnCheck').onclick = checkClone;
+    const press = (a) => (e) => { if (e.button === 0 && c.game) { c.game.pending = a; audio.sfx.click(); } };
+    $('#btnLeft').onpointerdown = press(-1);
+    $('#btnRight').onpointerdown = press(1);
+    drawClone();
+  }
+  function drawClone() {
+    const cv = $('#cloneCanvas');
+    if (!cv) return;
+    const c = play.clone, st = play.cfg;
+    const g = c.game || c.watch;
+    const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
+    const W0 = Math.min(cv.parentNode.clientWidth || 300, 300), VIEW = 7, cell = W0 / 3, H0 = cell * 0.62 * VIEW;
+    cv.style.width = W0 + 'px'; cv.style.height = H0 + 'px';
+    cv.width = Math.round(W0 * dpr); cv.height = Math.round(H0 * dpr);
+    const x = cv.getContext('2d');
+    x.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const rh = H0 / VIEW;
+    const course = g ? g.course : st.testCourse;
+    const p = g ? g.p : 0;
+    const T = c.game ? HUMAN_TICK : BOT_TICK;
+    const frac = g ? Math.min(1, g.acc / T) : 0;
+    const dark = course.sky[p] === 1;
+    x.fillStyle = dark ? '#14161d' : '#262b35'; x.fillRect(0, 0, W0, H0);
+    for (let l = 1; l < 3; l++) { x.strokeStyle = 'rgba(200,200,210,0.18)'; x.setLineDash([6, 8]); x.beginPath(); x.moveTo(l * cell, 0); x.lineTo(l * cell, H0); x.stroke(); x.setLineDash([]); }
+    // 장애물: 줄 p + k가 화면 아래에서 k칸 위. 다음 걸음 쪽으로 조금씩 내려온다
+    for (let k = 0; k < VIEW + 1; k++) {
+      const row = course.rows[p + k] || [];
+      const yb = H0 - (k - frac + 0.5) * rh;
+      for (const l of row) {
+        x.fillStyle = '#ff5d73'; x.globalAlpha = k === 0 ? 0.55 : 1;
+        x.beginPath(); x.roundRect(l * cell + 10, yb - rh * 0.36, cell - 20, rh * 0.72, 8); x.fill();
+        x.globalAlpha = 1;
+      }
+    }
+    // 나(또는 봇)
+    const shownLane = g ? (frac < 0.34 ? g.prev + (g.lane - g.prev) * (frac / 0.34) : g.lane) : 1;
+    const px = shownLane * cell + cell / 2, py = H0 - rh * 0.5;
+    x.fillStyle = g && g.flash > 0 ? '#ff5d73' : c.watch ? '#c3a6ff' : '#7ee081';
+    x.beginPath(); x.arc(px, py, Math.min(cell, rh) * 0.3, 0, 6.283); x.fill();
+    x.fillStyle = '#14161a'; x.font = '700 13px ' + getComputedStyle(document.body).fontFamily; x.textAlign = 'center';
+    x.fillText(c.watch ? '봇' : '나', px, py + 4.5);
+    if (!g) {
+      x.fillStyle = 'rgba(20,22,26,0.6)'; x.fillRect(0, 0, W0, H0);
+      x.fillStyle = '#ece8e0'; x.font = '600 14px ' + getComputedStyle(document.body).fontFamily;
+      x.fillText('▶ 한 판 하기를 눌러 시작', W0 / 2, H0 / 2);
+    }
+  }
+  function checkClone() {
+    const st = play.cfg, c = play.clone;
+    if (c.game || c.watch) return;
+    const res = cloneResult();
+    const ok = c.runs.length > 0 && res.hits <= st.maxCrash;
+    if (ok) audio.sfx.success(); else audio.sfx.fail();
+    const keptGood = st.given.filter((r) => r.hits === 0).every((r) => c.runs.some((x) => x.id === r.id));
+    stageResult({ status: ok ? 'success' : 'fail', runs: c.runs.length, botCrash: res.hits, keptGood, feats: c.feats.slice() }, emptyBrain(), () => `
+      <div><div class="k">기록</div><div class="v">${c.runs.length}판</div></div>
+      <div><div class="k">봇이 본 특징</div><div class="v">${c.feats.length}개</div></div>
+      <div><div class="k">시험 길 부딪힘</div><div class="v">${res.hits}번</div></div>`,
+    !c.runs.length ? '기록이 없어요. 먼저 한 판 해 보세요.' : `봇이 시험 길에서 ${res.hits}번 부딪혔어요. ${st.maxCrash}번 이하여야 해요. "🤖 봇 시험 보기"로 어디서 부딪히는지 보세요.`);
+  }
+
   // 실험 결과 창(아레나·진리표·학습 공통). wl = {status, t, epochs, rates} 같은 결과 요약
   function stageResult(wl, brain, statsHtml, failText) {
     const st = play.cfg;
@@ -1206,7 +1559,7 @@
       p.cleared = true;
       p.stars = p.stars.map((v, i) => v || !!stars[i]);
       if (st.type === 'arena' && (p.bestTime == null || wl.t < p.bestTime)) { p.bestTime = wl.t; isNew.time = prev.bestTime != null; }
-      if (!['train', 'vision', 'cluster', 'descent', 'grid'].includes(st.type)) {
+      if (!['train', 'vision', 'cluster', 'descent', 'grid', 'data', 'clone'].includes(st.type)) {
         if (p.minSyn == null || brain.synapses.length < p.minSyn) { p.minSyn = brain.synapses.length; isNew.syn = prev.minSyn != null; }
         p.bestBrain = brain;
       }
@@ -1230,7 +1583,7 @@
       <div class="modal-actions">
         ${!success && play.hints < st.hints.length ? '<button class="btn" data-a="hint">힌트 보기</button>' : ''}
         ${discovered ? '<button class="btn" data-a="note">개념 노트 보기</button>' : ''}
-        <button class="btn" data-a="edit">${st.type === 'train' ? '닫기' : st.type === 'vision' ? '필터 고치기' : st.type === 'cluster' ? '다시 묶기' : '뇌 고치기'}</button>
+        <button class="btn" data-a="edit">${st.type === 'train' ? '닫기' : st.type === 'vision' ? '필터 고치기' : st.type === 'cluster' ? '다시 묶기' : st.type === 'data' ? '데이터 고치기' : st.type === 'clone' ? '기록 고치기' : '뇌 고치기'}</button>
         ${st.type === 'arena' ? `<button class="btn ${success && next ? '' : 'primary'}" data-a="again">다시 실행</button>` : ''}
         ${success && next ? `<button class="btn primary" data-a="next">다음 실험 →</button>` : ''}
         ${success && !next && !st.free ? `<button class="btn gold" data-a="versus">대결하러 가기 →</button>` : ''}
@@ -2253,7 +2606,7 @@
   function confirmAnswer() {
     const st = play.cfg;
     const m = openModal(`<h2>정말 정답을 보시겠습니까?</h2>
-      <p class="muted">${st.type === 'vision' ? '필터가 정답 값으로 바뀝니다.' : st.type === 'cluster' ? '중심이 정답 자리로 옮겨집니다.' : st.type === 'descent' ? '최적화 방법과 학습률이 정답 값으로 바뀌고 공이 출발점으로 돌아갑니다.' : st.type === 'grid' ? '설정이 정답 값으로 바뀌고 처음부터 다시 배웁니다.' : st.type === 'reward' ? '점수 규칙과 탐험 정도가 정답 값으로 바뀌고 학습이 처음부터 시작됩니다.' : st.type === 'train' ? '학습이 처음 가중치로 돌아가고 학습률이 추천 값으로 바뀝니다.' : '지금 뇌가 정답 뇌로 바뀝니다. Ctrl+Z로 되돌릴 수 있어요.'} 직접 풀어 볼수록 더 많이 배워요.</p>
+      <p class="muted">${st.type === 'vision' ? '필터가 정답 값으로 바뀝니다.' : st.type === 'cluster' ? '중심이 정답 자리로 옮겨집니다.' : st.type === 'descent' ? '최적화 방법과 학습률이 정답 값으로 바뀌고 공이 출발점으로 돌아갑니다.' : st.type === 'grid' ? '설정이 정답 값으로 바뀌고 처음부터 다시 배웁니다.' : st.type === 'data' ? '데이터가 정답 데이터로 바뀝니다.' : st.type === 'clone' ? '기록과 특징이 정답대로 바뀝니다.' : st.type === 'reward' ? '점수 규칙과 탐험 정도가 정답 값으로 바뀌고 학습이 처음부터 시작됩니다.' : st.type === 'train' ? '학습이 처음 가중치로 돌아가고 학습률이 추천 값으로 바뀝니다.' : '지금 뇌가 정답 뇌로 바뀝니다. Ctrl+Z로 되돌릴 수 있어요.'} 직접 풀어 볼수록 더 많이 배워요.</p>
       <div class="modal-actions"><button class="btn primary" data-a="no" data-autofocus>아니요</button><button class="btn gold" data-a="yes">예</button></div>`);
     m.querySelector('[data-a="no"]').onclick = closeModal;
     m.querySelector('[data-a="yes"]').onclick = () => { closeModal(); showAnswer(); };
@@ -2302,6 +2655,23 @@
       toast(st.mode === 'vi' ? `정답: γ ${play.grid.gamma}로 ${sol.sweeps}번 퍼뜨렸어요. 채점해 보세요` : `정답: α ${sol.alpha}, ε ${sol.eps}. "자동 학습"을 누르고 채점해 보세요`);
       return;
     }
+    if (st.type === 'data') {
+      const d = play.data;
+      if (st.mode === 'place') d.pts = st.solution.pts.map((q) => q.slice());
+      else if (st.mode === 'flip') d.pts = st.clean.map((q) => q.slice());
+      else { for (const n of st.sizes.slice(0, st.sizes.indexOf(st.solution.n) + 1)) { d.n = n; d.tried.add(n); dataState(); } }
+      renderDataLeft(); renderDataRight();
+      toast('정답 데이터로 바꿨어요. 채점해 보세요');
+      return;
+    }
+    if (st.type === 'clone') {
+      const c = play.clone, sol = content.cloneSolve(st);
+      c.game = null; c.watch = null;
+      c.runs = sol.runs; c.feats = sol.feats.slice(); cloneChanged();
+      renderCloneLeft(); renderCloneRight();
+      toast(st.solution.add ? '정답 기록 한 판을 보탰어요. 채점해 보세요' : st.solution.del ? '나쁜 기록을 지웠어요. 채점해 보세요' : '특징을 정답대로 골랐어요. 채점해 보세요');
+      return;
+    }
     if (st.type === 'cluster') {
       const sol = st.solution;
       if (st.chooseK) {
@@ -2333,6 +2703,8 @@
     if (isCluster()) { renderKmRight(); return; }
     if (isDescent()) { renderDescRight(); return; }
     if (isGrid()) { renderGridRight(); return; }
+    if (isType('data')) { renderDataRight(); return; }
+    if (isType('clone')) { renderCloneRight(); return; }
     const st = play.cfg;
     const brain = st.type === 'train' ? play.train.brain : editor.getBrain();
     const res = sim.evalLogic(st, brain);
@@ -2573,6 +2945,7 @@
     renderLogicPanel();
   }
   function tickTable(dt) {
+    if (isType('clone') && play.clone) tickClone(dt);
     const dd = play.desc;
     if (isDescent() && dd && dd.auto && !modalOpen()) {
       dd.acc += dt;
@@ -3022,6 +3395,12 @@
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
     if (view !== 'play') return;
     const k = e.key.toLowerCase();
+    // 피하기 게임: ← → (또는 A · D)로 옆 줄로
+    if (isType('clone') && play.clone && play.clone.game && ['arrowleft', 'arrowright', 'a', 'd'].includes(k)) {
+      e.preventDefault();
+      play.clone.game.pending = k === 'arrowleft' || k === 'a' ? -1 : 1;
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? editor.redo() : editor.undo(); updateBrainCount(); return; }
     if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); editor.redo(); updateBrainCount(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -3030,7 +3409,7 @@
       if (document.activeElement && document.activeElement.tagName === 'BUTTON') document.activeElement.blur();
       toggleRun();
     }
-    else if (k === 'r') { if (isType('train')) resetTrain(); else if (isCluster()) kmReset(); else if (isDescent()) descReset(); else if (isGrid()) gridReset(); else resetWorld(); }
+    else if (k === 'r') { if (isType('train')) resetTrain(); else if (isCluster()) kmReset(); else if (isDescent()) descReset(); else if (isGrid()) gridReset(); else if (isType('data')) dataReset(); else if (isType('clone')) { if (!play.clone.game && !play.clone.watch) cloneReset(); } else resetWorld(); }
     else if (k === 'h') editor.addHidden();
     else if (k === 'delete' || k === 'backspace') { e.preventDefault(); editor.deleteSelection(); }
     else if (k === '-') editor.flipSign();

@@ -1800,6 +1800,176 @@
     P7: { ins: ['A (첫 수 2의 자리)', 'B (첫 수 1의 자리)', 'C (둘째 수 2의 자리)', 'D (둘째 수 1의 자리)'], outs: [{ kind: 'sign', name: 'AB가 더 큼' }], show: 'compare', story: '두 자리 수 AB와 CD를 비교하는 저울이에요. AB가 더 크면 불이 들어와요.' },
   };
 
+
+  // ===================================================================
+  // 11장 데이터를 만드는 사람: 학습 방법은 그대로 두고 데이터만 바꾼다
+  //  앞 세 문제는 점 데이터(로지스틱 회귀 한 개), 뒤 네 문제는 피하기 게임 기록으로 봇 가르치기(모방 학습)
+  // ===================================================================
+  const dpts = (seed, n, rule) => { const r = SA.sim.makeRng(seed); return Array.from({ length: n }, () => { const x = +r().toFixed(3), y = +r().toFixed(3); return [x, y, rule(x, y)]; }); };
+  const DATA_BASE = { type: 'data', maxHidden: 0, funcs: FUNCS_BASIC, sensors: [], outputs: [] };
+  const R_DA1 = (x, y) => (y > 0.25 + 0.5 * x ? 1 : 0);
+  const R_DA2 = (x) => (x > 0.5 ? 1 : 0);
+  const R_DA3 = (x, y) => (y > 0.3 + 0.4 * x ? 1 : 0);
+  const DA2_CLEAN = dpts('DA2', 30, R_DA2).filter((p) => Math.abs(p[0] - 0.5) > 0.06);
+  const DA2_WRONG = DA2_CLEAN.map((p, i) => i).filter((i) => DA2_CLEAN[i][0] > 0.75).slice(0, 4);
+  const DA3_POOL = (() => {
+    const r = SA.sim.makeRng('DA3n2');
+    return dpts('DA3p2', 128, R_DA3).map((p) => (Math.abs(p[1] - 0.3 - 0.4 * p[0]) < 0.15 && r() < 0.3 ? [p[0], p[1], 1 - p[2]] : p));
+  })();
+  const DA3_TEST = dpts('DA3t', 80, R_DA3);
+  const DA3_SIZES = [4, 8, 16, 32, 64, 128];
+  const DA3_ACC = DA3_SIZES.map((n) => SA.sim.dataAcc(SA.sim.dataFit(DA3_POOL.slice(0, n)), DA3_TEST));
+  const DA3_ENOUGH = DA3_SIZES[DA3_ACC.findIndex((a) => a >= 0.9)];
+  const DATA = [
+    {
+      id: 'DA1', title: '점 찍어 가르치기', concept: 'dataset', mode: 'place',
+      brief: '이번에는 뇌를 고치지 않는다. 학습 방법(뉴런 하나, 경사 하강)은 정해져 있고, 내가 바꿀 수 있는 것은 데이터뿐이다. 평면을 누르면 점이 찍히고, 뉴런은 내가 찍은 점만 보고 배운다. 점선은 실제 세상의 규칙이지만 뉴런은 이 선을 모른다. 뉴런이 아는 세상은 내가 보여 준 데이터가 전부다.',
+      goalText: '내가 찍은 점으로 배운 뉴런이 시험 데이터 95% 맞히기',
+      line: [0.25, 0.5], test: dpts('DA1t', 60, R_DA1), need: 0.95, maxPts: 30,
+      hints: ['점선 위쪽은 파랑, 아래쪽은 주황이다. 위에서 색을 고르고 평면을 눌러 점을 찍자. 이미 찍은 점을 누르면 지워진다.',
+        '값 조절: 뉴런은 두 색 점의 한가운데쯤에 경계를 긋는다. 점을 점선에서 멀리 찍으면 경계가 엉뚱하게 기울고, 점선 양쪽 가까이에 마주 보게 찍으면 경계가 점선과 겹친다.',
+        '점선 바로 위 (0.5, 0.65)에 파랑, 바로 아래 (0.6, 0.4)에 주황, 두 점만 찍는다.'],
+      solution: { pts: [[0.5, 0.65, 1], [0.6, 0.4, 0]] },
+      stars: [{ type: 'dataPoints', max: 6 }, { type: 'dataPoints', max: 3 }],
+    },
+    {
+      id: 'DA2', title: '잘못 붙은 이름표', concept: 'labelnoise', mode: 'flip',
+      brief: '누군가 모아 둔 점 데이터가 있다. 그런데 이름표(색)를 붙이다가 몇 개를 잘못 붙였다. 사람이 손으로 붙이는 이름표에는 이런 실수가 꼭 섞인다. 뉴런은 틀린 이름표도 정답이라고 믿고 배워서 경계가 기운다. 점을 누르면 색이 바뀐다. 잘못 붙은 이름표를 찾아 고치자.',
+      goalText: '이름표를 고쳐서 시험 데이터 95% 맞히기',
+      line: [0.5, null], pts0: DA2_CLEAN.map((p, i) => (DA2_WRONG.includes(i) ? [p[0], p[1], 1 - p[2]] : p.slice())), clean: DA2_CLEAN, wrong: DA2_WRONG,
+      test: dpts('DA2t', 60, R_DA2), need: 0.95,
+      hints: ['점선(x = 0.5)의 오른쪽은 파랑, 왼쪽은 주황이 규칙이다. 규칙과 반대 색인 점이 있는지 찾아보자.',
+        `값 조절: 지금 시험 점수는 약 ${Math.round(SA.sim.dataAcc(SA.sim.dataFit(DA2_CLEAN.map((p, i) => (DA2_WRONG.includes(i) ? [p[0], p[1], 1 - p[2]] : p))), dpts('DA2t', 60, R_DA2)) * 100)}%다. 잘못 붙은 이름표는 ${DA2_WRONG.length}개이고 모두 오른쪽 끝에 있다. 맞는 점까지 바꾸면 오히려 나빠진다.`,
+        '오른쪽 끝(x가 0.75보다 큰 곳)의 주황 점 4개를 눌러 파랑으로 바꾼다.'],
+      solution: { fix: true },
+      stars: [{ type: 'badFlips', max: 0 }, { type: 'allFixed' }],
+    },
+    {
+      id: 'DA3', title: '몇 개면 충분할까', concept: 'datasize', mode: 'size',
+      brief: '데이터는 많을수록 좋을까? 모아 둔 점 128개 중에서 몇 개를 학습에 쓸지 고를 수 있다. 경계 근처 점은 사람이 헷갈려서 이름표가 가끔 틀려 있다. 4개, 8개, 16개… 늘려 가며 시험 점수가 어떻게 바뀌는지 그래프(학습 곡선)를 그려 보자. 데이터를 모으는 데는 시간과 돈이 든다. 충분한 만큼만 쓰는 것도 실력이다.',
+      goalText: '시험 데이터 90% 맞히기',
+      pool: DA3_POOL, test: DA3_TEST, sizes: DA3_SIZES, need: 0.9, curve: DA3_ACC, enough: DA3_ENOUGH, line: [0.3, 0.4],
+      hints: ['위에서 쓸 데이터 수를 고르면 뉴런이 바로 다시 배운다. 아래 그래프에 데이터 수별 시험 점수가 쌓인다.',
+        `값 조절: 4개면 ${Math.round(DA3_ACC[0] * 100)}%, 8개면 ${Math.round(DA3_ACC[1] * 100)}%, 16개면 ${Math.round(DA3_ACC[2] * 100)}%, 32개면 ${Math.round(DA3_ACC[3] * 100)}%. 어느 순간부터는 데이터를 두 배로 늘려도 점수가 거의 안 오른다.`,
+        `4개, 8개, ${DA3_ENOUGH}개를 차례로 써 보고 ${DA3_ENOUGH}개에서 채점한다.`],
+      solution: { n: DA3_ENOUGH },
+      stars: [{ type: 'sizesTried', min: 3 }, { type: 'dataSize', max: DA3_ENOUGH }],
+    },
+  ].map((st) => Object.assign({}, DATA_BASE, st));
+
+  // ---- 피하기 게임 기록으로 봇 가르치기 ----
+  const CLONE_FULL = ['ahead1', 'ahead2', 'leftBlock', 'rightBlock', 'leftWall', 'rightWall'];
+  const CLONE_TEST = SA.sim.cloneCourse('test', 80, 'mixed');
+  // 남이 해 둔 기록 한 판(사람 대신 정책으로 만든다)
+  const cloneRun = (seed, kind, name, policy, spur) => {
+    const r = SA.sim.clonePlay(SA.sim.cloneCourse(seed, 40, kind), policy || SA.sim.cloneExpert);
+    // spur: 그날따라 피할 때마다 우연히 하늘이 어두웠다(쓸데없는 특징이 행동과 겹친 기록)
+    const samples = spur ? r.samples.map((x) => ({ s: Object.assign({}, x.s, { sky: x.a !== 0 ? 1 : 0 }), a: x.a })) : r.samples;
+    return { id: seed, who: 'friend', name, kind, samples, hits: r.hits };
+  };
+  const SABOTEUR = (s) => (s.ahead1 ? 0 : s.leftBlock ? -1 : s.rightBlock ? 1 : 0);
+  const CLONE_BASE = { type: 'clone', maxHidden: 0, funcs: FUNCS_BASIC, sensors: [], outputs: [], testCourse: CLONE_TEST, maxCrash: 2, feats: CLONE_FULL, kinds: ['mixed'], given: [] };
+  const IMITATE = [
+    {
+      id: 'IM1', title: '나처럼 피하기', concept: 'imitation',
+      brief: '이번에는 내가 직접 게임을 한다. 줄 세 개짜리 길에서 장애물이 내려오면 ← → 로 피한다. 한 판이 끝나면 그 판의 기록(매 순간 무엇을 봤고, 어떻게 움직였는지)이 데이터가 된다. 봇은 이 기록만 보고 "이럴 때는 이렇게 한다"를 배운다. 이것을 모방 학습이라고 한다. 내가 잘하면 봇도 잘한다.',
+      goalText: '내 기록으로 배운 봇이 시험 길에서 2번 이하로 부딪히기',
+      hints: ['"▶ 한 판 하기"를 누르고 ← → (또는 화면 버튼)로 장애물을 피하자. 40줄을 지나면 한 판이 끝난다.',
+        '값 조절: 봇은 "내 앞이 막혔을 때 어느 쪽으로 갔나"를 배운다. 막혔을 때 비어 있는 옆 칸으로 피하는 장면이 기록에 많을수록 잘 배운다. 한 판만 잘해도 충분하다.',
+        '한 판을 부딪히지 않게 끝낸 뒤 채점한다. 막힌 줄이 오면 비어 있는 옆 칸으로, 왼쪽이 비었으면 왼쪽으로 피한다.'],
+      solution: { add: [['IM1-ans', 'mixed']] },
+      stars: [{ type: 'runs', max: 2 }, { type: 'botCrash', max: 0 }],
+    },
+    {
+      id: 'IM2', title: '장난친 기록', concept: 'baddemo',
+      brief: '친구들이 해 둔 기록 다섯 판으로 봇을 가르친다. 그런데 몇 판은 친구가 장난으로 일부러 장애물에 부딪히며 놀았다. 봇은 장난인지 모른다. 기록에 있으면 그대로 따라 한다. 나쁜 기록을 골라 지우자.',
+      goalText: '나쁜 기록을 지워서 봇이 2번 이하로 부딪히기',
+      given: [cloneRun('IM2-ax', 'mixed', '친구 기록 1'), cloneRun('IM2-bx', 'mixed', '친구 기록 2'), cloneRun('IM2-cx', 'mixed', '친구 기록 3'),
+        cloneRun('IM2-dx', 'mixed', '친구 기록 4', SABOTEUR), cloneRun('IM2-ex', 'mixed', '친구 기록 5', SABOTEUR)],
+      hints: ['기록마다 그 판에서 몇 번 부딪혔는지가 적혀 있다. 사람이 잘 피한 판과 일부러 부딪힌 판은 숫자로 티가 난다.',
+        '값 조절: 지금 다섯 판을 모두 쓰면 봇이 시험 길에서 10번 넘게 부딪힌다. 많이 부딪힌 두 판만 지우면 0번이 된다. 잘한 기록까지 지우면 배울 것이 줄어든다.',
+        '"친구 기록 4"와 "친구 기록 5"를 지우고 채점한다.'],
+      solution: { del: ['IM2-dx', 'IM2-ex'] },
+      stars: [{ type: 'keptGood' }, { type: 'botCrash', max: 0 }],
+    },
+    {
+      id: 'IM3', title: '한쪽만 연습했더니', concept: 'shift',
+      brief: '친구가 기록 세 판을 남겼다. 모두 부딪히지 않은 깔끔한 기록이다. 그런데 친구가 연습한 길에서는 왼쪽 끝 줄에 장애물이 한 번도 오지 않았다. 시험 길에는 어느 줄에든 장애물이 온다. 봇은 본 적 없는 상황에서는 무엇을 해야 할지 모른다. 시험과 닮은 데이터를 보태자.',
+      goalText: '시험 길과 닮은 기록을 보태서 봇이 2번 이하로 부딪히기',
+      kinds: ['noLeft', 'mixed'],
+      given: [cloneRun('IM3-a', 'noLeft', '친구 기록 1'), cloneRun('IM3-b', 'noLeft', '친구 기록 2'), cloneRun('IM3-c', 'noLeft', '친구 기록 3')],
+      hints: ['먼저 그대로 채점해서 봇이 어디서 부딪히는지 보자. 왼쪽 끝 줄에서 앞이 막혔을 때 오른쪽으로 피해 본 적이 없다.',
+        '값 조절: "연습했던 길"을 몇 판 더 해도 봇은 그대로다. "새 길"에서는 왼쪽 끝 줄에도 장애물이 온다. 새 길을 한 판만 해도 봇이 0번 부딪힌다.',
+        '길을 "새 길"로 바꾸고 한 판을 부딪히지 않게 끝낸 뒤 채점한다.'],
+      solution: { add: [['IM3-ans', 'mixed']] },
+      stars: [{ type: 'runs', max: 4 }, { type: 'botCrash', max: 0 }],
+    },
+    {
+      id: 'IM4', title: '봇에게 무엇을 보여 줄까', concept: 'feature', boss: true, pickFeats: true, feats: ['ahead1', 'sky', 'clock'],
+      brief: '마지막은 봇이 무엇을 볼지(특징) 정한다. 지금 봇은 "내 앞 1칸 막힘", "하늘이 어두움", "짝수 번째 줄" 셋만 본다. 그런데 친구가 기록하던 날은 피할 때마다 우연히 하늘이 어두웠다. 봇은 진짜 이유와 우연을 구별하지 못한다. 쓸모 있는 특징만 골라 주자.',
+      goalText: '특징을 골라서 봇이 2번 이하로 부딪히기',
+      given: [cloneRun('IM4-a', 'mixed', '친구 기록 1', null, true), cloneRun('IM4-b', 'mixed', '친구 기록 2', null, true), cloneRun('IM4-c', 'mixed', '친구 기록 3', null, true)],
+      hints: ['특징을 켜고 끌 때마다 봇이 다시 배운다. 하늘 색이나 줄 번호가 장애물 피하기와 정말 상관이 있을까?',
+        '값 조절: "하늘이 어두움"을 켜 두면 봇이 하늘만 보고 엉뚱하게 움직인다. 앞이 막혔을 때 어느 쪽으로 갈 수 있는지 알려면 옆 칸과 벽에 대한 특징이 필요하다.',
+        '"하늘이 어두움"과 "짝수 번째 줄"을 끄고, "내 앞 1칸 막힘" · "왼쪽 칸 막힘" · "왼쪽이 벽" · "오른쪽이 벽"을 켠다.'],
+      solution: { feats: ['ahead1', 'leftBlock', 'leftWall', 'rightWall'] },
+      stars: [{ type: 'noFeats', ids: ['sky', 'clock'] }, { type: 'featMax', max: 4 }],
+    },
+  ].map((st) => Object.assign({}, CLONE_BASE, st));
+  // 기록 목록과 특징으로 봇을 가르치고 시험 길에서 달려 본 결과(게임 화면과 검사가 같이 쓴다)
+  const cloneEval = (st, runs, feats) => {
+    const bot = SA.sim.cloneFit(runs.flatMap((r) => r.samples), feats);
+    return Object.assign({ bot }, SA.sim.cloneTest(st.testCourse, bot));
+  };
+  // 정답 보기: 기록 목록·특징을 정답대로 바꾼다
+  const cloneSolve = (st) => {
+    let runs = st.given.slice();
+    if (st.solution.del) runs = runs.filter((r) => !st.solution.del.includes(r.id));
+    for (const [seed, kind] of st.solution.add || []) {
+      const r = SA.sim.clonePlay(SA.sim.cloneCourse(seed, 40, kind), SA.sim.cloneExpert);
+      runs.push({ id: seed, who: 'me', name: '정답 기록', kind, samples: r.samples, hits: r.hits });
+    }
+    return { runs, feats: st.solution.feats || st.feats };
+  };
+
+  Object.assign(CONCEPTS, {
+    dataset: {
+      title: '데이터가 곧 선생님', line: 'AI가 아는 세상은 보여 준 데이터가 전부다.',
+      brain: '아기는 보고 듣는 것으로 세상을 배운다. 한 번도 본 적 없는 것은 짐작할 수밖에 없고, 무엇을 많이 보았느냐가 생각의 틀이 된다.',
+      ai: '같은 학습 방법이라도 어떤 데이터를 주느냐에 따라 전혀 다른 AI가 된다. 그래서 실제 AI 개발에서는 모델을 고치는 것만큼 데이터를 모으고 고르는 일에 많은 시간을 쓴다. 경계 근처처럼 헷갈리는 곳의 데이터가 특히 값지다. 반코와 브릴(2001)은 학습 방법을 바꾸는 것보다 데이터를 크게 늘리는 것이 성능을 더 많이 올린다는 것을 보였다("scaling to very very large corpora").',
+    },
+    labelnoise: {
+      title: '이름표 잡음', line: '틀린 정답도 정답이라고 믿는다.',
+      brain: '어릴 때 잘못 배운 단어 뜻은 누가 고쳐 주기 전까지 그대로 믿는다. 가르쳐 준 사람이 틀리면 배우는 사람도 틀린다.',
+      ai: '데이터에 붙은 정답(이름표, 라벨)은 대부분 사람이 손으로 붙여서 실수가 섞인다. 이것을 이름표 잡음(라벨 노이즈)이라고 한다. AI는 틀린 이름표도 맞추려고 경계를 비튼다. 그래서 의심스러운 이름표를 찾아 다시 확인하는 일이 중요하다. 노스컷 외(2021)는 유명한 시험용 데이터셋에도 이름표가 틀린 것이 많아서, 어떤 모델이 더 좋은지 순위까지 뒤바뀐다는 것을 보였다("pervasive label errors").',
+    },
+    datasize: {
+      title: '학습 곡선', line: '많을수록 좋지만, 끝없이 좋아지지는 않는다.',
+      brain: '악기를 처음 배울 때는 연습할수록 쑥쑥 늘다가, 어느 정도 되면 같은 시간을 들여도 조금씩만 는다.',
+      ai: '데이터 수에 따라 시험 점수가 어떻게 바뀌는지 그린 그래프를 학습 곡선이라고 한다. 데이터가 적으면 우연에 크게 흔들리고, 늘릴수록 안정되다가 점점 덜 오른다. 데이터를 모으는 데는 비용이 들기 때문에 곡선을 보고 얼마나 더 모을지 정한다. 헤스니스 외(2017)는 딥러닝의 오차가 데이터 수에 따라 예측 가능한 규칙(거듭제곱 법칙)으로 줄어든다는 것을 보였다("scaling is predictable").',
+    },
+    imitation: {
+      title: '모방 학습', line: '잘하는 사람을 보고 따라 한다.',
+      brain: '아이는 어른이 하는 것을 보고 따라 하며 숟가락질과 말을 배운다. 남의 행동을 보기만 해도 내가 할 때처럼 반응하는 뉴런(거울 뉴런)이 있다는 연구도 있다.',
+      ai: '사람이 한 기록(무엇을 보고 어떻게 했나)을 데이터로 삼아, AI가 같은 상황에서 같은 행동을 하도록 배우는 것을 모방 학습(행동 복제)이라고 한다. 점수 규칙을 만들기 어려운 운전·로봇 조작에서 많이 쓴다. 포멀로(1988)의 ALVINN은 사람이 운전한 기록으로 신경망이 차를 몰게 했고, 보야르스키 외(2016)는 카메라 영상과 사람의 핸들 조작만으로 "처음부터 끝까지(end to end)" 운전을 배우게 했다.',
+    },
+    baddemo: {
+      title: '나쁜 시범', line: '쓰레기를 넣으면 쓰레기가 나온다.',
+      brain: '나쁜 습관을 가진 사람 옆에서 배우면 그 습관까지 같이 배운다. 무엇이 실수인지 모르면 실수도 따라 한다.',
+      ai: '모방 학습은 시범이 좋다고 믿는다. 실수하거나 장난친 기록이 섞이면 AI는 그것까지 따라 한다. 그래서 기록의 질을 확인하고, 나쁜 기록을 걸러 내거나 덜 믿게 만든다. "쓰레기를 넣으면 쓰레기가 나온다(garbage in, garbage out)"는 컴퓨터의 오래된 격언이다. 우 외(2019)는 서툰 시범이 섞인 기록에서도 배울 수 있도록 시범마다 얼마나 믿을지 함께 배우는 방법을 내놓았다("imperfect demonstration").',
+    },
+    shift: {
+      title: '분포 이동', line: '연습한 곳과 시험 보는 곳이 다르면.',
+      brain: '평지에서만 자전거를 연습한 사람은 처음 내리막길에서 당황한다. 겪어 본 적 없는 상황에서는 몸에 익은 규칙이 맞지 않는다.',
+      ai: '훈련 데이터와 실제로 쓰이는 곳의 데이터가 다르게 생긴 것을 분포 이동이라고 한다. AI는 본 적 없는 상황에서 엉뚱하게 행동한다. 해결책은 실제와 닮은 데이터를 보태는 것이다. 로스, 고든, 배그넬(2011)은 봇이 실수로 들어간 낯선 상황에서 사람이 "여기서는 이렇게 해"라고 알려 준 기록을 계속 보태는 DAgger를 내놓았다.',
+    },
+    feature: {
+      title: '특징 고르기', line: '무엇을 보느냐가 무엇을 배우느냐다.',
+      brain: '숙련된 운전자는 신호등과 앞차는 보지만 하늘의 구름은 신경 쓰지 않는다. 뇌는 일에 필요한 정보에 주의를 기울이고 나머지는 걸러 낸다.',
+      ai: 'AI에게 주는 입력 하나하나를 특징이라고 한다. 쓸모없는 특징은 우연히 정답과 겹치면 AI를 속인다(지름길 학습). 필요한 특징이 빠지면 아무리 배워도 못 푼다. 기욘과 엘리세프(2003)는 쓸모 있는 특징만 골라내는 방법들을 "변수와 특징 고르기(variable and feature selection)"로 정리했다.',
+    },
+  });
+
   // 한 갈래로 합치고, 장마다 분류 태그(AI 개념 / 사고력)를 붙인다. 잠금과 이전·다음은 이 순서 그대로 이어진다.
   const ORDER = [
     { list: [FIRST, TUTORIAL], no: 0, tag: 'AI 개념' },
@@ -1813,11 +1983,12 @@
     { list: [W_NOW].concat(MEMORY, [CH_SEQ]), no: 8, tag: 'AI 개념' },
     { list: CLUSTER, no: 9, tag: 'AI 개념' },
     { list: COMPRESS.concat([COMPRESS_TRAIN, CH_AE]), no: 10, tag: 'AI 개념' },
-    { list: DESCENT, no: 11, tag: '심화' },
-    { list: VALUE, no: 12, tag: '심화' },
-    { list: PROB.concat([PROB_TRAIN]), no: 13, tag: '심화' },
-    { list: GATES, no: 14, tag: '심화' },
-    { list: PROBLEMS, no: 15, tag: '심화' },
+    { list: DATA.concat(IMITATE), no: 11, tag: 'AI 개념' },
+    { list: DESCENT, no: 12, tag: '심화' },
+    { list: VALUE, no: 13, tag: '심화' },
+    { list: PROB.concat([PROB_TRAIN]), no: 14, tag: '심화' },
+    { list: GATES, no: 15, tag: '심화' },
+    { list: PROBLEMS, no: 16, tag: '심화' },
   ];
   const STAGES = [];
   for (const g of ORDER) g.list.forEach((st, k) => {
@@ -1913,6 +2084,13 @@
     GT2: '곱(×) 뉴런으로 문을 만들어, 저장 신호 B가 올 때만 기억 칸(히든 1)을 새 값 A로 바꾸게 하세요.',
     GT3: '값 A를 계속 쌓다가, 지우기 신호 B가 오면 지난 기억을 버리고 다시 쌓게 하세요.',
     GT4: '입력 · 망각 · 출력 문 셋을 모두 써서, 읽기 신호 C가 올 때만 저장한 값을 내보내세요.',
+    DA1: '색을 고르고 평면을 눌러 점을 찍으세요. 점선(실제 규칙) 양쪽에 점을 몇 개만 잘 찍어서, 뉴런이 시험 데이터를 95% 맞히게 하세요.',
+    DA2: '규칙(점선)과 반대 색인 점을 찾아 눌러서 이름표를 고치고, 시험 데이터를 95% 맞히게 하세요.',
+    DA3: '학습에 쓸 데이터 수를 바꿔 가며 학습 곡선을 그리고, 시험 데이터 90%를 넘는 가장 적은 수를 찾으세요.',
+    IM1: '"▶ 한 판 하기"를 누르고 ← → 로 장애물을 피하세요. 그 기록으로 배운 봇이 시험 길에서 2번 이하로 부딪히면 성공이에요.',
+    IM2: '친구 기록 다섯 판 중 장난친 판을 찾아 지워서, 봇이 시험 길에서 2번 이하로 부딪히게 하세요.',
+    IM3: '연습했던 길과 다른 "새 길"을 직접 해서 기록을 보태고, 봇이 시험 길에서 2번 이하로 부딪히게 하세요.',
+    IM4: '봇이 볼 특징을 켜고 꺼서, 우연히 겹친 특징 말고 진짜 쓸모 있는 특징으로 봇을 가르치세요.',
     F1: '정확도만 보지 말고, 파랑(환자)을 하나도 빠짐없이 찾는 경계를 세우세요.',
     F2: '배경(y)이 아니라 생김새(x)로 나누는 경계를 세워서, 시험 데이터를 90% 이상 맞히세요.',
     F3: '두 무리 한가운데에 경계를 세워서, 살짝 민 점까지 모두 버티게 하세요.',
@@ -1951,6 +2129,12 @@
     descent: ['왼쪽에서 최적화 방법과 학습률(한 걸음의 크기)을 골라요. 설정을 바꾸면 공이 출발점으로 돌아가요.',
       '"한 걸음"이나 "▶ 멈출 때까지"를 눌러 공이 오차 지형을 굴러 내려가는 모습을 봐요.',
       '공이 금색 원 안에 멈추면 "채점하기"를 누르세요.'],
+    data: ['오른쪽 평면의 점이 학습 데이터예요. 뉴런은 이 점들만 보고 배우고, 배경 색이 뉴런이 그은 경계예요.',
+      '왼쪽에서 문제마다 정해진 방법(점 찍기 · 이름표 바꾸기 · 데이터 수 고르기)으로 데이터를 바꿔요. 바꿀 때마다 뉴런이 처음부터 다시 배워요.',
+      '시험 점수가 목표를 넘으면 "채점하기"를 누르세요.'],
+    clone: ['"▶ 한 판 하기"를 누르고 ← → (또는 화면 버튼)로 장애물을 피해요. 한 판의 기록이 봇의 학습 데이터가 돼요.',
+      '왼쪽 기록 목록에서 기록을 지우거나 보태고, 문제에 따라 봇이 볼 특징을 골라요. 바꿀 때마다 봇이 다시 배워요.',
+      '"🤖 봇 시험 보기"로 봇이 시험 길을 달리는 모습을 보고, "채점하기"를 누르세요.'],
     grid: ['왼쪽에서 할인율 γ(나중 보상을 얼마로 칠까)와, 문제에 따라 학습률 α · 탐험 ε을 골라요.',
       '"한 번 퍼뜨리기"나 "한 판 해 보기", 또는 자동 버튼을 눌러 칸마다 가치가 채워지는 걸 봐요.',
       '금색 길이 목표에 닿으면 "채점하기"를 누르세요.'],
@@ -1962,15 +2146,15 @@
   const CH_TOPICS = {
     0: ['조작법'], 1: ['퍼셉트론', '논리 게이트'], 2: ['논리 회로', '퍼즐'], 3: ['생명체', '감각과 바퀴'], 4: ['학습', '역전파'],
     5: ['강화학습', '보상'], 6: ['분류', '결정 경계'], 7: ['CNN', '필터'], 8: ['RNN', '기억'], 9: ['비지도 학습', '군집화'],
-    10: ['오토인코더', '압축'], 11: ['최적화', '경사 하강'], 12: ['강화학습', '가치'], 13: ['분류', '확률'], 14: ['LSTM', '게이트'],
-    15: ['AI의 문제', '해결책'],
+    10: ['오토인코더', '압축'], 11: ['데이터', '모방 학습'], 12: ['최적화', '경사 하강'], 13: ['강화학습', '가치'], 14: ['분류', '확률'], 15: ['LSTM', '게이트'],
+    16: ['AI의 문제', '해결책'],
   };
   const STAGE_TOPICS = {
     C5: ['과적합'], C6: ['학습'], A4: ['학습'], T3: ['한계'], R4: ['보상 해킹'], s7: ['적대적 예제'], D3: ['지역 최소'], K3: ['지역 최소'],
-    Q4: ['탐험'], SM4: ['교차 엔트로피'], F1: ['불균형 데이터'], F2: ['편향된 데이터'], F3: ['적대적 예제'], F4: ['초기화'],
+    Q4: ['탐험'], SM4: ['교차 엔트로피'], DA2: ['이름표 잡음'], DA3: ['학습 곡선'], IM3: ['분포 이동'], IM4: ['특징', '지름길 학습'], F1: ['불균형 데이터'], F2: ['편향된 데이터'], F3: ['적대적 예제'], F4: ['초기화'],
   };
   for (const st of STAGES) {
-    const level = st.extra ? '도전 문제' : st.chapter >= 11 ? '심화' : st.chapter === 0 ? '처음' : '기초';
+    const level = st.extra ? '도전 문제' : st.chapter >= 12 ? '심화' : st.chapter === 0 ? '처음' : '기초';
     const t = [level].concat(st.boss ? ['마무리'] : [], CH_TOPICS[st.chapter] || [], STAGE_TOPICS[st.id] || []);
     st.tags = [...new Set(t)];
   }
@@ -1991,11 +2175,12 @@
         { no: 8, title: '기억하는 뇌', tag: 'AI 개념', desc: 'RNN의 기초. 뉴런의 값을 다음 순간의 자신에게 되돌려 보내면 뇌가 기억을 갖는다. 방금 전 기억하기, 켜짐 붙잡기, 두 번 연속, 두 칸 전 기억, 홀짝 세기.' },
         { no: 9, title: '스스로 묶는 뇌', tag: 'AI 개념', desc: '비지도 학습. 정답 없이 비슷한 점끼리 묶는다. 중심을 직접 옮겨 보고, k-평균이 "묶기 → 옮기기"를 되풀이해 무리를 찾는 것을 본다. 나쁜 시작과 무리 수 고르기까지.' },
         { no: 10, title: '압축하는 뇌', tag: 'AI 개념', desc: '오토인코더. 정보를 작은 코드로 줄였다가 다시 살린다. 넷을 둘로 줄이는 코드 만들기, 잡음 지우기, 스스로 압축을 배우며 생기는 코드 지도(잠재 공간).' },
-        { no: 11, title: '골짜기를 내려가는 뇌', tag: '심화', base: 4, desc: '4장 심화 · 최적화. 가중치 두 개로 그린 오차 지형 위에서 공을 굴린다. 학습률, 좁은 골짜기와 모멘텀, 작은 웅덩이(지역 최소), 걸음을 따로 맞추는 Adam.' },
-        { no: 12, title: '가치를 배우는 뇌', tag: '심화', base: 5, desc: '5장 심화 · 가치 기반 강화학습. 칸마다 "앞으로 받을 점수"를 적는 가치 함수와 벨만 방정식, 할인율 γ, 지도 없이 배우는 Q러닝, 작은 보상의 함정과 탐험.' },
-        { no: 13, title: '확률로 답하는 뇌', tag: '심화', base: 6, desc: '6장 심화 · 여러 갈래 분류. 소프트맥스로 출력을 확률로 읽고, 가중치로 확신을 키우고, 네 갈래를 나누고, 교차 엔트로피로 스스로 배운다.' },
-        { no: 14, title: '문을 단 기억', tag: '심화', base: 8, desc: '8장 심화 · LSTM. 곱(×) 뉴런으로 문(게이트)을 만들어, 필요할 때만 담고(입력), 지울 때 지우고(망각), 필요할 때만 꺼내는(출력) 기억 칸을 조립한다.' },
-        { no: 15, title: 'AI가 겪는 문제', tag: '심화', base: 6, desc: 'AI의 문제점과 해결책. 정확도만 보면 속는 불균형 데이터(재현율), 배경 같은 지름길을 배우는 편향된 데이터, 살짝 민 입력에 속는 적대적 예제(여유 있는 경계), 똑같이 출발하면 못 배우는 대칭 문제(초기화). 과적합과 그 해결책은 6장 "외우지 말고 이해하기"에서 다룬다.' },
+        { no: 11, title: '데이터를 만드는 사람', tag: 'AI 개념', desc: 'AI의 실력은 데이터가 정한다. 이번에는 학습 방법을 그대로 두고 데이터만 바꾼다. 점을 찍어 가르치고, 잘못 붙은 이름표를 고치고, 데이터가 얼마나 있어야 하는지 잰다. 그다음 피하기 게임을 직접 해서 그 기록으로 봇을 가르친다(모방 학습). 장난친 기록, 한쪽만 연습한 기록, 쓸데없는 특징이 봇을 어떻게 망치는지 본다.' },
+        { no: 12, title: '골짜기를 내려가는 뇌', tag: '심화', base: 4, desc: '4장 심화 · 최적화. 가중치 두 개로 그린 오차 지형 위에서 공을 굴린다. 학습률, 좁은 골짜기와 모멘텀, 작은 웅덩이(지역 최소), 걸음을 따로 맞추는 Adam.' },
+        { no: 13, title: '가치를 배우는 뇌', tag: '심화', base: 5, desc: '5장 심화 · 가치 기반 강화학습. 칸마다 "앞으로 받을 점수"를 적는 가치 함수와 벨만 방정식, 할인율 γ, 지도 없이 배우는 Q러닝, 작은 보상의 함정과 탐험.' },
+        { no: 14, title: '확률로 답하는 뇌', tag: '심화', base: 6, desc: '6장 심화 · 여러 갈래 분류. 소프트맥스로 출력을 확률로 읽고, 가중치로 확신을 키우고, 네 갈래를 나누고, 교차 엔트로피로 스스로 배운다.' },
+        { no: 15, title: '문을 단 기억', tag: '심화', base: 8, desc: '8장 심화 · LSTM. 곱(×) 뉴런으로 문(게이트)을 만들어, 필요할 때만 담고(입력), 지울 때 지우고(망각), 필요할 때만 꺼내는(출력) 기억 칸을 조립한다.' },
+        { no: 16, title: 'AI가 겪는 문제', tag: '심화', base: 6, desc: 'AI의 문제점과 해결책. 정확도만 보면 속는 불균형 데이터(재현율), 배경 같은 지름길을 배우는 편향된 데이터, 살짝 민 입력에 속는 적대적 예제(여유 있는 경계), 똑같이 출발하면 못 배우는 대칭 문제(초기화). 과적합과 그 해결책은 6장 "외우지 말고 이해하기"에서 다룬다.' },
       ],
     },
   ];
@@ -2146,6 +2331,13 @@
     { term: '지름길 학습', en: 'shortcut learning', def: '배경처럼 훈련 데이터에서만 우연히 통하는 단서를 배우는 것. 처음 보는 데이터에서 틀린다.' },
     { term: '마진', en: 'margin', def: '결정 경계와 가장 가까운 데이터 사이의 거리. 클수록 입력이 조금 바뀌어도 답이 잘 안 바뀐다.' },
     { term: '초기화', en: 'initialization', def: '학습을 시작할 때의 가중치를 정하는 일. 모두 같은 값이면 뉴런들이 똑같이 배워서, 작은 무작위 값으로 시작한다.' },
+    { term: '데이터셋', en: 'dataset', def: 'AI가 배우거나 시험 보는 데 쓰는 데이터 묶음. 점 하나, 사진 한 장, 게임 기록 한 줄이 데이터 하나다.' },
+    { term: '이름표', en: 'label', def: '데이터에 붙은 정답. 점의 색, 사진 속 동물 이름처럼 대부분 사람이 손으로 붙인다. 라벨이라고도 한다.' },
+    { term: '이름표 잡음', en: 'label noise', def: '데이터에 섞인 틀린 이름표. AI는 틀린 이름표도 정답으로 믿고 배운다.' },
+    { term: '학습 곡선', en: 'learning curve', def: '데이터 수(또는 학습 횟수)에 따라 점수가 어떻게 바뀌는지 그린 그래프. 얼마나 더 모을지 정할 때 본다.' },
+    { term: '모방 학습', en: 'imitation learning / behavior cloning', def: '사람이 한 기록(본 것 → 한 행동)을 데이터로 삼아, 같은 상황에서 같은 행동을 하도록 배우는 것.' },
+    { term: '분포 이동', en: 'distribution shift', def: '훈련 데이터와 실제로 쓰이는 곳의 데이터가 다르게 생긴 것. AI는 본 적 없는 상황에서 엉뚱하게 행동한다.' },
+    { term: '특징', en: 'feature', def: 'AI에게 주는 입력 하나하나. 무엇을 특징으로 주느냐에 따라 AI가 배울 수 있는 것이 정해진다.' },
     { term: '조기 종료', en: 'early stopping', def: '검증 데이터의 오차가 다시 커지기 시작하면 학습을 멈추는 방법. 과적합을 막는다.' },
   ];
 
@@ -2278,6 +2470,13 @@
     denoise: ['vincent08', 'ddpm'],
     representation: ['bcv13', 'w2v'],
     connectome: ['white86'],
+    dataset: ['banko01'],
+    labelnoise: ['northcutt21'],
+    datasize: ['hestness17', 'banko01'],
+    imitation: ['pomerleau88', 'bojarski16'],
+    baddemo: ['wu19'],
+    shift: ['ross11'],
+    feature: ['guyon03'],
     landscape: ['li18', 'goodfellow15'],
     momentum: ['polyak64', 'sutskever13'],
     escape: ['dauphin14'],
@@ -2297,6 +2496,14 @@
   };
 
   Object.assign(PAPERS, {
+    banko01: { title: 'Scaling to very very large corpora for natural language disambiguation', who: 'Banko & Brill', year: 2001, link: 'https://aclanthology.org/P01-1005/', note: '학습 방법을 바꾸는 것보다 데이터를 크게 늘리는 것이 성능을 더 많이 올린다는 것을 보였다.' },
+    northcutt21: { title: 'Pervasive label errors in test sets destabilize machine learning benchmarks', who: 'Northcutt, Athalye & Mueller', year: 2021, link: 'https://arxiv.org/abs/2103.14749', note: '유명한 데이터셋의 시험 데이터에도 틀린 이름표가 많고, 그 때문에 모델 순위가 뒤바뀔 수 있음을 보였다.' },
+    hestness17: { title: 'Deep learning scaling is predictable, empirically', who: 'Hestness et al.', year: 2017, link: 'https://arxiv.org/abs/1712.00409', note: '데이터가 늘수록 오차가 거듭제곱 법칙을 따라 예측 가능하게 줄어드는 학습 곡선을 여러 분야에서 쟀다.' },
+    pomerleau88: { title: 'ALVINN: An autonomous land vehicle in a neural network', who: 'Pomerleau', year: 1988, link: 'https://proceedings.neurips.cc/paper/1988/hash/812b4ba287f5ee0bc9d43bbf5bbe87fb-Abstract.html', note: '신경망이 카메라 영상을 보고 핸들을 돌리도록 배워 차를 몬 초기 모방 학습 연구.' },
+    bojarski16: { title: 'End to end learning for self-driving cars', who: 'Bojarski et al.', year: 2016, link: 'https://arxiv.org/abs/1604.07316', note: '사람이 운전한 영상과 핸들 조작 기록만으로 CNN이 운전을 배우게 했다.' },
+    wu19: { title: 'Imitation learning from imperfect demonstration', who: 'Wu et al.', year: 2019, link: 'https://arxiv.org/abs/1901.09387', note: '서툰 시범이 섞인 기록에서도 배울 수 있도록, 시범마다 얼마나 믿을지 함께 배우는 방법.' },
+    ross11: { title: 'A reduction of imitation learning and structured prediction to no-regret online learning', who: 'Ross, Gordon & Bagnell', year: 2011, link: 'https://arxiv.org/abs/1011.0686', note: '봇이 스스로 들어간 낯선 상황의 기록을 계속 보태는 DAgger. 모방 학습의 분포 이동 문제를 다뤘다.' },
+    guyon03: { title: 'An introduction to variable and feature selection', who: 'Guyon & Elisseeff', year: 2003, link: 'https://www.jmlr.org/papers/v3/guyon03a.html', note: '쓸모 있는 특징만 골라내는 방법들을 정리한 입문 논문.' },
     he09: { title: 'Learning from imbalanced data', who: 'He & Garcia', year: 2009, link: 'https://doi.org/10.1109/TKDE.2008.239', note: '한쪽 종류가 아주 적은 데이터에서 생기는 문제와 재표집·비용 조정 같은 해결책을 정리한 리뷰.' },
     geirhos20: { title: 'Shortcut learning in deep neural networks', who: 'Geirhos et al.', year: 2020, link: 'https://arxiv.org/abs/2004.07780', note: '훈련 데이터에서만 통하는 지름길을 배우는 문제를 "지름길 학습(shortcut learning)"이라는 이름으로 정리했다.' },
     ribeiro16: { title: '"Why should I trust you?": Explaining the predictions of any classifier', who: 'Ribeiro, Singh & Guestrin', year: 2016, link: 'https://arxiv.org/abs/1602.04938', note: '모델이 무엇을 보고 답했는지 설명하는 LIME. 늑대·허스키 분류기가 눈 배경을 보고 있었음을 보였다.' },
@@ -2315,6 +2522,13 @@
 
   // ---- 개념 노트 "쉽게 말하면": 처음 배우는 사람을 위한 자세한 설명 ----
   const EASY = {
+    dataset: 'AI는 우리가 보여 준 데이터만 보고 배워요. 아무리 똑똑한 학습 방법이라도 데이터가 엉뚱하면 엉뚱하게 배워요. 헷갈리는 곳(경계 근처)의 데이터를 보여 주면 적은 데이터로도 잘 배워요.',
+    labelnoise: '데이터에 붙은 정답(이름표)이 틀려 있으면 AI는 그 틀린 답을 맞추려고 애쓰다가 경계가 비뚤어져요. 틀린 이름표를 찾아 고치면 금방 좋아져요.',
+    datasize: '데이터가 너무 적으면 우연에 휘둘려요. 늘릴수록 좋아지지만 어느 정도부터는 두 배로 늘려도 조금밖에 안 좋아져요. 그 꺾이는 곳을 보면 얼마나 모으면 될지 알 수 있어요.',
+    imitation: '내가 게임을 하면 "무엇을 봤을 때 어떻게 움직였나"가 기록돼요. 봇은 그 기록을 보고 같은 상황에서 같은 행동을 하도록 배워요. 내가 잘하면 봇도 잘해요.',
+    baddemo: '봇은 기록이 장난인지 실수인지 몰라요. 나쁜 기록이 섞이면 나쁜 행동까지 따라 해요. 기록을 확인하고 나쁜 것을 걸러 내야 해요.',
+    shift: '연습한 곳과 시험 보는 곳이 다르면 봇은 처음 보는 상황에서 어떻게 할지 몰라요. 시험과 닮은 상황의 기록을 보태 주면 해결돼요.',
+    feature: '봇에게 무엇을 보여 줄지(특징) 고르는 것도 중요해요. 쓸데없는 것을 보여 주면 우연히 겹친 것을 진짜 이유로 착각하고, 필요한 것을 빼면 아무리 배워도 못 풀어요.',
     neuron: '뉴런은 신호를 받아서 다음으로 넘겨 주는 작은 계산기예요. 이 게임에서는 동그라미 하나가 뉴런이고, 동그라미끼리 잇는 선이 시냅스예요. 신호는 선을 따라 한쪽 방향으로만 흘러요. 뉴런을 많이 이을수록 더 복잡한 일을 할 수 있어요.',
     weight: '가중치는 선 하나의 "세기"예요. 같은 신호라도 세기가 2인 선을 지나면 2배로, 0.5인 선을 지나면 절반으로 전해져요. 세기가 0이면 아무것도 전해지지 않고, 음수면 오히려 끄는 쪽으로 전해져요. AI가 "배운다"는 말은 이 세기들을 알맞게 바꾼다는 뜻이에요.',
     sum: '한 뉴런에 선이 여러 개 들어오면, 각 선으로 온 값을 모두 더해요. 예를 들어 A가 1이고 선 세기가 1, B도 1이고 선 세기가 1이면 합은 2예요. 이 게임에서는 합이 0.5 이상이면 켜진 것(1)으로 읽어요.',
@@ -2473,7 +2687,14 @@
     robust: ['마진', '결정 경계'],
     symmetry: ['초기화', '히든 뉴런'],
     connectome: ['뉴런', '시냅스'],
+    dataset: ['데이터셋', '훈련 데이터와 시험 데이터', '결정 경계'],
+    labelnoise: ['이름표', '이름표 잡음'],
+    datasize: ['학습 곡선', '데이터셋'],
+    imitation: ['모방 학습', '특징'],
+    baddemo: ['모방 학습', '이름표 잡음'],
+    shift: ['분포 이동', '일반화'],
+    feature: ['특징', '지름길 학습'],
   };
 
-  SA.content = { CONCEPT_TERMS, SCENES, HOW_TO, howKey, STAGE_TAGS, PAPERS, CONCEPT_PAPERS, B, TAGS, SIGMAS, REWARD_STAGES: REWARDS, GLOSSARY, FUNCS_ALL, STAGES, TRACKS, CHAPTERS, PUZZLE_STAGES: PUZZLES, RATES, ARENA_STAGES: ARENA, LOGIC_STAGES: LOGIC, TRAIN_STAGES: TRAIN, VERSUS_ARENAS, VERSUS_SENSORS, RIVALS, LAB_ARENAS, CONCEPTS };
+  SA.content = { cloneEval, cloneSolve, CLONE_FULL, CONCEPT_TERMS, SCENES, HOW_TO, howKey, STAGE_TAGS, PAPERS, CONCEPT_PAPERS, B, TAGS, SIGMAS, REWARD_STAGES: REWARDS, GLOSSARY, FUNCS_ALL, STAGES, TRACKS, CHAPTERS, PUZZLE_STAGES: PUZZLES, RATES, ARENA_STAGES: ARENA, LOGIC_STAGES: LOGIC, TRAIN_STAGES: TRAIN, VERSUS_ARENAS, VERSUS_SENSORS, RIVALS, LAB_ARENAS, CONCEPTS };
 })();

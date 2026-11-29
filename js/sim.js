@@ -690,6 +690,16 @@
     if (cond.type === 'confidence') return (world.confidence || 0) >= cond.min - 1e-9;
     if (cond.type === 'optimizer') return world.opt === cond.opt;
     if (cond.type === 'startFixed') return !world.startMoved;
+    if (cond.type === 'dataPoints') return (world.dataPoints || 0) <= cond.max;
+    if (cond.type === 'badFlips') return (world.badFlips || 0) <= cond.max;
+    if (cond.type === 'allFixed') return !!world.allFixed;
+    if (cond.type === 'sizesTried') return (world.sizesTried || 0) >= cond.min;
+    if (cond.type === 'dataSize') return (world.dataSize || 0) <= cond.max;
+    if (cond.type === 'runs') return (world.runs || 0) <= cond.max;
+    if (cond.type === 'botCrash') return world.botCrash != null && world.botCrash <= cond.max;
+    if (cond.type === 'keptGood') return !!world.keptGood;
+    if (cond.type === 'noFeats') return !!world.feats && cond.ids.every((f) => !world.feats.includes(f));
+    if (cond.type === 'featMax') return !!world.feats && world.feats.length <= cond.max;
     return false;
   }
   function condText(cond) {
@@ -716,6 +726,16 @@
     if (cond.type === 'confidence') return `정답 확률 평균 ${Math.round(cond.min * 100)}% 이상`;
     if (cond.type === 'optimizer') return `${{ gd: '경사 하강', momentum: '모멘텀', adam: 'Adam' }[cond.opt]}으로 풀기`;
     if (cond.type === 'startFixed') return '출발점을 옮기지 않고';
+    if (cond.type === 'dataPoints') return `점 ${cond.max}개 이하로 가르치기`;
+    if (cond.type === 'badFlips') return '맞는 이름표는 건드리지 않기';
+    if (cond.type === 'allFixed') return '잘못 붙은 이름표를 모두 고치기';
+    if (cond.type === 'sizesTried') return `데이터 수를 ${cond.min}가지 이상 써 보기`;
+    if (cond.type === 'dataSize') return `데이터 ${cond.max}개 이하로 배우기`;
+    if (cond.type === 'runs') return `기록 ${cond.max}판 이하로`;
+    if (cond.type === 'botCrash') return cond.max === 0 ? '봇이 한 번도 안 부딪히기' : `봇이 ${cond.max}번 이하로 부딪히기`;
+    if (cond.type === 'keptGood') return '잘한 기록은 지우지 않기';
+    if (cond.type === 'noFeats') return '쓸데없는 특징(하늘 색 · 줄 번호) 빼기';
+    if (cond.type === 'featMax') return `특징 ${cond.max}개 이하로`;
     return '';
   }
 
@@ -1004,6 +1024,134 @@
     return kmInertia(pts, kmRun(pts, cs).centers);
   }
 
+  // ===================================================================
+  // 16장 데이터를 만드는 사람
+  //  ① 점 데이터: 내가 만든(고친) 점으로 고정된 학습기(로지스틱 회귀)를 가르치고 시험 데이터로 잰다
+  //  ② 따라 하기(모방 학습): 피하기 게임을 내가 한 기록 → 봇(소프트맥스 회귀)이 배워서 시험 길을 달린다
+  // ===================================================================
+  const sig = (z) => 1 / (1 + Math.exp(-z));
+  // 점 [[x, y, 색(0·1)], ...] → 가중치 [wx, wy, b]. 언제나 같은 결과가 나오게 0에서 시작해 정해진 횟수만 배운다
+  function dataFit(pts, epochs = 400, lr = 4) {
+    const w = [0, 0, 0];
+    if (!pts.length) return w;
+    for (let e = 0; e < epochs; e++) {
+      const g = [0, 0, 0];
+      for (const p of pts) { const d = sig(w[0] * p[0] + w[1] * p[1] + w[2]) - p[2]; g[0] += d * p[0]; g[1] += d * p[1]; g[2] += d; }
+      for (let k = 0; k < 3; k++) w[k] -= (lr * g[k]) / pts.length;
+    }
+    return w;
+  }
+  const dataProb = (w, x, y) => sig(w[0] * x + w[1] * y + w[2]);
+  // 점들 중 맞힌 비율(점이 없으면 0)
+  function dataAcc(w, pts) {
+    if (!pts.length) return 0;
+    return pts.filter((p) => (dataProb(w, p[0], p[1]) >= 0.5 ? 1 : 0) === p[2]).length / pts.length;
+  }
+
+  // ---- 피하기 게임: 줄 3개, 장애물이 한 줄씩 내려온다 ----
+  // 길 = 줄마다 막힌 칸 목록. kind: 'mixed'(어느 칸이든, 가끔 양쪽 끝 둘), 'noLeft'(왼쪽 끝 칸에는 장애물이 오지 않음)
+  function cloneCourse(seed, n, kind = 'mixed') {
+    const rng = makeRng('course' + seed);
+    const rows = [[], [], []];
+    while (rows.length < n) {
+      let b;
+      if (kind === 'noLeft') b = [rng() < 0.5 ? 1 : 2];
+      else b = rng() < 0.2 ? [0, 2] : [Math.floor(rng() * 3)];
+      rows.push(b);
+      const gap = rng() < 0.5 ? 1 : 2;
+      for (let i = 0; i < gap && rows.length < n; i++) rows.push([]);
+    }
+    // 하늘 색(어두움 0·1)과 시간(짝수 줄)은 피하기와 상관없는 "쓸데없는 특징"이다
+    const sky = rows.map(() => (rng() < 0.5 ? 1 : 0));
+    return { rows: rows.slice(0, n), sky, kind, seed };
+  }
+  const CLONE_FEATS = [
+    { id: 'ahead1', name: '내 앞 1칸 막힘' },
+    { id: 'ahead2', name: '내 앞 2칸 막힘' },
+    { id: 'leftBlock', name: '왼쪽 칸 막힘' },
+    { id: 'rightBlock', name: '오른쪽 칸 막힘' },
+    { id: 'leftWall', name: '왼쪽이 벽' },
+    { id: 'rightWall', name: '오른쪽이 벽' },
+    { id: 'sky', name: '하늘이 어두움' },
+    { id: 'clock', name: '짝수 번째 줄' },
+  ];
+  const CLONE_ACTS = [-1, 0, 1]; // 왼쪽 · 그대로 · 오른쪽
+  // 지금 줄 p, 지금 칸 lane에서 봇(또는 내)가 보는 것
+  function cloneSense(course, p, lane) {
+    const R = (i) => course.rows[i] || [];
+    const has = (i, l) => R(i).includes(l);
+    return {
+      ahead1: has(p + 1, lane) ? 1 : 0,
+      ahead2: has(p + 2, lane) ? 1 : 0,
+      leftBlock: lane > 0 && has(p + 1, lane - 1) ? 1 : 0,
+      rightBlock: lane < 2 && has(p + 1, lane + 1) ? 1 : 0,
+      leftWall: lane === 0 ? 1 : 0,
+      rightWall: lane === 2 ? 1 : 0,
+      sky: course.sky[p] || 0,
+      clock: p % 2 === 0 ? 1 : 0,
+    };
+  }
+  // 한 칸 움직이고 한 줄 내려간다. 부딪혔는지 돌려준다
+  function cloneMove(course, p, lane, a) {
+    const l2 = Math.max(0, Math.min(2, lane + a));
+    return { lane: l2, p: p + 1, hit: (course.rows[p + 1] || []).includes(l2) };
+  }
+  // 정답 같은 사람: 앞이 막히면 비어 있는 옆 칸으로(왼쪽 먼저), 아니면 그대로
+  function cloneExpert(s) {
+    if (!s.ahead1) return 0;
+    if (!s.leftWall && !s.leftBlock) return -1;
+    if (!s.rightWall && !s.rightBlock) return 1;
+    return 0;
+  }
+  // 기록 한 판 만들기(사람 대신 정책으로). 기록 = [{s: 본 것, a: 한 행동}]
+  function clonePlay(course, policy, opt = {}) {
+    let p = 0, lane = 1, hits = 0;
+    const samples = [], trace = [{ p, lane, hit: false }];
+    while (p < course.rows.length - 1) {
+      const s = cloneSense(course, p, lane);
+      const a = policy(s, p, lane);
+      samples.push({ s, a });
+      const r = cloneMove(course, p, lane, a);
+      p = r.p; lane = r.lane;
+      if (r.hit) hits++;
+      trace.push({ p, lane, hit: r.hit });
+    }
+    return { samples, hits, trace };
+  }
+  // 봇 학습: 고른 특징 + 상시(1)를 받아 세 행동의 점수를 내는 뉴런 3개(소프트맥스). 0에서 시작해 정해진 만큼만 배운다
+  function cloneFit(samples, feats, epochs = 300, lr = 1.5) {
+    const W = CLONE_ACTS.map(() => Object.fromEntries(feats.concat(['bias']).map((f) => [f, 0])));
+    if (!samples.length) return { W, feats };
+    for (let e = 0; e < epochs; e++) {
+      const G = CLONE_ACTS.map(() => Object.fromEntries(feats.concat(['bias']).map((f) => [f, 0])));
+      for (const { s, a } of samples) {
+        const x = Object.assign({ bias: 1 }, s);
+        const z = W.map((w) => feats.reduce((t, f) => t + w[f] * x[f], w.bias));
+        const m = Math.max(...z), ex = z.map((v) => Math.exp(v - m)), sum = ex.reduce((t, v) => t + v, 0);
+        ex.forEach((v, k) => {
+          const d = v / sum - (CLONE_ACTS[k] === a ? 1 : 0);
+          for (const f of feats.concat(['bias'])) G[k][f] += d * x[f];
+        });
+      }
+      W.forEach((w, k) => { for (const f in w) w[f] -= (lr * G[k][f]) / samples.length; });
+    }
+    return { W, feats };
+  }
+  function cloneScores(bot, s) {
+    const x = Object.assign({ bias: 1 }, s);
+    return bot.W.map((w) => bot.feats.reduce((t, f) => t + w[f] * x[f], w.bias));
+  }
+  function cloneAct(bot, s) {
+    const z = cloneScores(bot, s);
+    let k = 1; // 점수가 같으면 그대로 간다
+    z.forEach((v, i) => { if (v > z[k] + 1e-9) k = i; });
+    return CLONE_ACTS[k];
+  }
+  // 봇이 시험 길을 달린 결과
+  function cloneTest(course, bot) {
+    return clonePlay(course, (s) => cloneAct(bot, s));
+  }
+
   SA.sim = {
     P, W, H, DT, MAX_SYNAPSE_W, MOTOR_MAX, FUNCS, FUNC_IDS,
     SENSORS, MOTORS, SENSOR_IDS,
@@ -1015,6 +1163,7 @@
     SURFACES, descF, descGrad, descInit, descStep, descDiverged, descArrived, descRun,
     DIRS, gridOf, gridMove, gridReward, valueSweep, vActionValues, qEpisode, greedyPath, gridShortest,
     parseImg, convMap, maxPool, evalVision, visionStats,
+    dataFit, dataProb, dataAcc, cloneCourse, CLONE_FEATS, CLONE_ACTS, cloneSense, cloneMove, cloneExpert, clonePlay, cloneFit, cloneScores, cloneAct, cloneTest,
     REWARD_EVENTS, rlPairs, rlBrain, rlBuild, runEpisode, objectiveOk, rlInit, rlGeneration,
   };
 })();

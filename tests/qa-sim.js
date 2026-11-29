@@ -270,6 +270,26 @@ for (const st of ALL) {
       res = { ok, episodes: e, gamma: st.gamma };
     }
     check(res.ok && allStars(pass(st, Object.assign({ status: 'success' }, res), emptyB())), `${tag}: 정답 설정 → 목표까지 길이 이어짐, 별 3개 (${st.mode === 'vi' ? res.sweeps + '번 퍼뜨림' : res.episodes + '판'})`);
+  } else if (st.type === 'data') {
+    // 점 데이터: 정답 데이터로 배운 뉴런이 시험 데이터 목표를 넘고 별 3개, 처음 데이터로는 못 넘음
+    const sol = st.solution;
+    const pts = st.mode === 'place' ? sol.pts : st.mode === 'flip' ? st.clean : st.pool.slice(0, sol.n);
+    const acc = sim.dataAcc(sim.dataFit(pts), st.test);
+    const w = { status: acc >= st.need - 1e-9 ? 'success' : 'fail', dataPoints: pts.length, badFlips: 0, allFixed: true, sizesTried: st.mode === 'size' ? st.sizes.indexOf(sol.n) + 1 : 0, dataSize: pts.length };
+    check(w.status === 'success' && allStars(pass(st, w, emptyB())), `${tag}: 정답 데이터 → 시험 ${Math.round(acc * 100)}%, 별 3개`);
+    const start = st.mode === 'place' ? [] : st.mode === 'flip' ? st.pts0 : st.pool.slice(0, st.sizes[0]);
+    const acc0 = start.length ? sim.dataAcc(sim.dataFit(start), st.test) : 0;
+    check(acc0 < st.need, `${tag}: 처음 데이터로는 못 깸 (시험 ${Math.round(acc0 * 100)}%)`);
+  } else if (st.type === 'clone') {
+    // 따라 하기: 정답 기록·특징으로 배운 봇이 시험 길을 통과하고 별 3개, 처음 기록·특징으로는 못 통과
+    const sol = content.cloneSolve(st), r = content.cloneEval(st, sol.runs, sol.feats);
+    const keptGood = st.given.filter((x) => x.hits === 0).every((x) => sol.runs.some((y) => y.id === x.id));
+    const w = { status: r.hits <= st.maxCrash ? 'success' : 'fail', runs: sol.runs.length, botCrash: r.hits, keptGood, feats: sol.feats };
+    check(w.status === 'success' && allStars(pass(st, w, emptyB())), `${tag}: 정답 기록 → 봇 부딪힘 ${r.hits}번, 별 3개`);
+    const r0 = st.given.length ? content.cloneEval(st, st.given, st.feats).hits : Infinity;
+    check(r0 > st.maxCrash, `${tag}: 처음 기록 그대로는 못 깸 (부딪힘 ${r0})`);
+    const again = content.cloneEval(st, sol.runs, sol.feats);
+    check(again.hits === r.hits, `${tag}: 두 번 배워도 같은 봇`);
   } else if (st.type === 'reward') {
     // 강화학습: 정답 점수 규칙으로 maxGens 안에 목표를 배우는지 (시간이 걸려서 앞의 두 실험만 돌린다)
     if (!['R1', 'R2'].includes(st.id)) continue;
