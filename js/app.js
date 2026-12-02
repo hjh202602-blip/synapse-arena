@@ -322,12 +322,10 @@
     const next = STAGES.find((st) => !st.extra && isUnlockedSt(st) && !cleared(st.id) && (filter === '전체' || st.tag === filter)) || list[0] || STAGES[0];
     const counts = { '전체': STAGES.length };
     for (const t of TAGS) counts[t] = STAGES.filter((st) => st.tag === t).length;
-    const heroText = { eyebrow: 'AI 배우기 · 점은 뉴런, 선은 시냅스', h1: '뇌를 <em>직접 이어</em> 보면<br>AI가 <em class="r">보인다</em>', p: '인공지능의 기본 단위는 뉴런 하나다. 입력에 가중치를 곱해 더하고, 문턱을 넘으면 켜진다. 그 뉴런을 손으로 이어 논리 게이트를 만들고, 생명체를 움직이고, 마지막에는 스스로 배우게 한다. 개념을 배우는 실험과 생각하는 힘을 기르는 퍼즐이 번갈아 나온다.' };
+    const heroText = { h1: '뇌를 직접 이어 보면<br>AI가 보인다', p: '이 게임에서 점은 뉴런, 선은 시냅스다. 인공지능의 기본 단위는 뉴런 하나다. 입력에 가중치를 곱해 더하고, 문턱을 넘으면 켜진다. 그 뉴런을 손으로 이어 논리 게이트를 만들고, 생명체를 움직이고, 마지막에는 스스로 배우게 한다. 개념을 배우는 실험과 생각하는 힘을 기르는 퍼즐이 번갈아 나온다.' };
     $('#view-home').innerHTML = `
       <div class="hero">
-        <canvas id="heroCanvas"></canvas>
         <div class="hero-inner">
-          <div class="eyebrow">${heroText.eyebrow}</div>
           <h1>${heroText.h1}</h1>
           <p>${heroText.p}</p>
           <div class="hero-actions">
@@ -360,7 +358,6 @@
     $('#searchClear').onclick = () => { homeQuery = ''; box.value = ''; renderHomeList(); box.focus(); };
     $$('#view-home .tag-cloud .stag').forEach((b) => (b.onclick = () => setQuery(b.dataset.q)));
     renderHomeList();
-    hero.attach($('#heroCanvas'));
   }
   function setQuery(q) {
     q = TR(q);
@@ -427,58 +424,6 @@
   }
 
 
-  // 홈 배경: 떠다니는 뉴런 그물
-  const hero = (() => {
-    let cv = null, nodes = [], pulses = [];
-    const rng = sim.makeRng('hero');
-    const COLS = ['#c9962a', '#5f9a6a', '#8a74bd', '#4a7fb8', '#b85c82'];
-    function attach(c) {
-      cv = c;
-      nodes = Array.from({ length: 46 }, () => ({ x: rng(), y: rng(), vx: (rng() - 0.5) * 0.012, vy: (rng() - 0.5) * 0.012, c: COLS[Math.floor(rng() * COLS.length)] }));
-      pulses = [];
-    }
-    function tick(dt) {
-      if (!cv || !cv.isConnected) return;
-      const dpr = Math.min(globalThis.devicePixelRatio || 1, 2);
-      const w = cv.clientWidth, h = cv.clientHeight;
-      if (!w || !h) return;
-      if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
-      const g = cv.getContext('2d');
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      g.clearRect(0, 0, w, h);
-      for (const n of nodes) {
-        n.x += n.vx * dt; n.y += n.vy * dt;
-        if (n.x < 0 || n.x > 1) n.vx *= -1;
-        if (n.y < 0 || n.y > 1) n.vy *= -1;
-      }
-      const P = nodes.map((n) => [0.35 * w + n.x * 0.65 * w, n.y * h]);
-      // 블랙 모드에서는 선·점을 밝은 색으로(어두운 파랑은 어두운 배경에 묻힌다)
-      const dark = document.documentElement.dataset.theme === 'dark';
-      const lineRgb = dark ? '140,180,232' : '46,94,158', lineA = dark ? 0.42 : 0.22;
-      g.lineWidth = dark ? 1.2 : 1;
-      for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
-        const d = Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]);
-        if (d < 120) { g.strokeStyle = `rgba(${lineRgb},${(1 - d / 120) * lineA})`; g.beginPath(); g.moveTo(...P[i]); g.lineTo(...P[j]); g.stroke(); }
-      }
-      if (rng() < dt * 3) {
-        const i = Math.floor(rng() * P.length);
-        let best = -1, bd = 120;
-        for (let j = 0; j < P.length; j++) { const d = Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]); if (j !== i && d < bd) { bd = d; best = j; } }
-        if (best >= 0) pulses.push({ i, j: best, t: 0 });
-      }
-      for (let k = pulses.length - 1; k >= 0; k--) {
-        const p = pulses[k];
-        p.t += dt * 1.6;
-        if (p.t >= 1) { pulses.splice(k, 1); continue; }
-        const a = P[p.i], b = P[p.j];
-        g.fillStyle = dark ? '#a9cbf5' : '#2e5e9e';
-        g.beginPath(); g.arc(a[0] + (b[0] - a[0]) * p.t, a[1] + (b[1] - a[1]) * p.t, 2.4, 0, 6.3); g.fill();
-      }
-      nodes.forEach((n, i) => { g.fillStyle = n.c; g.globalAlpha = dark ? 0.95 : 0.7; g.beginPath(); g.arc(P[i][0], P[i][1], 3.2, 0, 6.3); g.fill(); });
-      g.globalAlpha = 1;
-    }
-    return { attach, tick };
-  })();
 
   // ===================================================================
   // 플레이 (실험 · 연구실)
@@ -1014,7 +959,7 @@
     if (!on) { hintBox.innerHTML = ''; return; }
     const hints = cfg.hints.slice(0, play.hints).map((h) => `<li>${esc(h)}</li>`).join('');
     hintBox.innerHTML = `${hints ? `<ul class="hint-list">${hints}</ul>` : ''}
-      <div class="hint-row">${play.hints < cfg.hints.length ? `<button class="btn sm" id="btnHint">💡 힌트 보기 (${play.hints + 1}/${cfg.hints.length})</button>` : '<button class="btn sm gold" id="btnAnswer">정답 보기</button>'}
+      <div class="hint-row">${play.hints < cfg.hints.length ? `<button class="btn sm" id="btnHint">힌트 보기 (${play.hints + 1}/${cfg.hints.length})</button>` : '<button class="btn sm gold" id="btnAnswer">정답 보기</button>'}
         ${!hints ? '<span class="muted">막히면 힌트를 하나씩 열어 보세요.</span>' : ''}</div>`;
     const hb = $('#btnHint');
     if (hb) hb.onclick = () => { play.hints++; renderHints(); };
@@ -1477,7 +1422,7 @@
       <div class="clone-pad"><button class="btn" id="btnLeft" ${c.game ? '' : 'disabled'}>← 왼쪽</button><span class="muted" id="cloneHud">${cloneHud() || (busy ? '' : '준비')}</span><button class="btn" id="btnRight" ${c.game ? '' : 'disabled'}>오른쪽 →</button></div>
       <div class="lp-actions">
         <button class="btn primary" id="btnPlayRun" ${busy ? 'disabled' : ''}>▶ 한 판 하기 <kbd>Space</kbd></button>
-        <button class="btn" id="btnWatch" ${busy ? 'disabled' : ''}>🤖 봇 시험 보기</button>
+        <button class="btn" id="btnWatch" ${busy ? 'disabled' : ''}>봇 시험 보기</button>
         <button class="btn" id="btnCheck" ${busy ? 'disabled' : ''}>✓ 채점하기</button>
       </div>`;
     $$('#kindSeg button').forEach((b) => (b.onclick = () => { if (busy) return; c.kind = b.dataset.k; renderCloneRight(); }));
@@ -1542,7 +1487,7 @@
       <div><div class="k">기록</div><div class="v">${c.runs.length}판</div></div>
       <div><div class="k">봇이 본 특징</div><div class="v">${c.feats.length}개</div></div>
       <div><div class="k">시험 길 부딪힘</div><div class="v">${res.hits}번</div></div>`,
-    !c.runs.length ? '기록이 없어요. 먼저 한 판 해 보세요.' : `봇이 시험 길에서 ${res.hits}번 부딪혔어요. ${st.maxCrash}번 이하여야 해요. "🤖 봇 시험 보기"로 어디서 부딪히는지 보세요.`);
+    !c.runs.length ? '기록이 없어요. 먼저 한 판 해 보세요.' : `봇이 시험 길에서 ${res.hits}번 부딪혔어요. ${st.maxCrash}번 이하여야 해요. "봇 시험 보기"로 어디서 부딪히는지 보세요.`);
   }
 
   // 실험 결과 창(아레나·진리표·학습 공통). wl = {status, t, epochs, rates} 같은 결과 요약
@@ -3063,7 +3008,7 @@
     const arena = VERSUS_ARENAS.find((a) => a.id === vs.arena);
     const recs = RIVALS.map((r) => { const x = S.versus.records[r.id]; return x ? `<span class="chip">${esc(r.name)} <b>${x.w}승 ${x.l}패 ${x.d}무</b></span>` : ''; }).join('');
     $('#view-versus').innerHTML = `
-      <div class="section-head" style="margin-top:6px"><div><div class="eyebrow">대결</div><h2>뇌 대 뇌</h2>
+      <div class="section-head" style="margin-top:6px"><div><h2>뇌 대 뇌</h2>
         <p class="muted" style="margin:6px 0 0;max-width:720px">두 생명체가 같은 아레나에서 먹이를 두고 겨룬다. 출발점과 먹이는 점대칭으로 놓여 공평하고, 자리를 바꿔 두 판을 한 뒤 먹은 먹이를 합친다. 수염과 눈만 쓴다(더듬이는 꺼짐).</p></div></div>
       <div class="vs-arena-row panel" style="padding:12px 14px">
         <span class="muted">아레나</span>
@@ -3262,7 +3207,7 @@
     }).join('');
     const terms = GLOSSARY.map((g, i) => `<div class="term" id="term-${i}" data-i="${i}"><span class="term-rel">이 개념의 용어</span><div class="term-head"><b>${esc(g.term)}</b><span>${esc(g.en)}</span></div><p>${esc(g.def)}</p></div>`).join('');
     $('#view-notes').innerHTML = `
-      <div class="section-head" style="margin-top:6px"><div><div class="eyebrow">개념 노트</div><h2>기본 용어</h2>
+      <div class="section-head" style="margin-top:6px"><div><h2>기본 용어</h2>
       <p class="muted" style="margin:6px 0 0;max-width:760px">실험을 하다 모르는 말이 나오면 여기서 찾아보세요. 언제나 열려 있습니다.</p>
       <p class="term-rel-note hidden" id="termRelNote"></p></div></div>
       <div class="glossary">${terms}</div>
@@ -3361,7 +3306,6 @@
     // 지금 모드의 반대(누르면 바뀔 모드)를 보여 준다
     $('#btnTheme svg').innerHTML = dark ? SUN : MOON;
     $('#themeLabel').textContent = dark ? '화이트' : '블랙';
-    if (view === 'home') hero.attach($('#heroCanvas'));
   }
   // 언어 고르기: 자동(있는 곳·브라우저 언어) 또는 직접 고른 언어. 바꾸면 페이지를 다시 연다
   (function setupLang() {
@@ -3671,7 +3615,6 @@
       tour.tick();
       if (view === 'play' && play.cfg) tickPlay(dt);
       else if (view === 'versus') tickVersus(dt);
-      else if (view === 'home') hero.tick(dt);
     } catch (err) { console.error(err); }
     requestAnimationFrame(frame);
   }
